@@ -78,6 +78,7 @@ folder map. Unpack them, or repack them as `.zip`, if you want their contents se
 A tile shows the folder's `Info` image, or else a preview baked into a package, or else *no preview*. Store
 covers are downloaded during scans, and only:
 
+- when an admin has turned on **Settings › Store covers** (off by default);
 - when Curator isn't in `--offline` mode;
 - for asset **folders** that hold an Asset Store package (a loose package in a category folder gets one once it
   is filed into its own folder);
@@ -125,7 +126,8 @@ turn off **File the inbox automatically** in **Settings** (admins). Once saved t
 until someone presses **File inbox**. Automatic filing also waits while a job started from the web UI runs, and
 it leaves alone items an undo put back in the inbox: file those by hand.
 
-Scans also write store covers into asset folders, replacing older `Info` images. Use `--offline` to stop that.
+Scans write store covers into asset folders, replacing older `Info` images, only while **Settings › Store covers**
+is on. It is off by default; use **Preview changes** there to see what it would do.
 
 ## How do I undo a move?
 

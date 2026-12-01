@@ -152,8 +152,9 @@ The binary is `target/release/curator` (`curator.exe` on Windows).
    and network speed. The sidebar shows progress and an estimate. You can browse and search while it runs.
 3. **Checking the Asset Store.** Each store product's page is read once (one request per second) for its current
    category, cover and latest version. Skip this with `--offline`.
-4. **Fetching covers.** Asset folders that hold a store package get the store cover saved as `Info.jpg`. See
-   [Organizing](organizing.md#covers) for exactly what this changes on disk.
+4. **Fetching covers** (only when an admin has turned on **Settings › Store covers**; off by default). Asset
+   folders that hold a store package get the store cover saved as `Info.jpg`. See
+   [Organizing](organizing.md#covers) for exactly what this changes on disk, and preview it first.
 
 `serve` starts this first scan in the background as soon as it starts; when automatic filing is on (`--watch`,
 the Docker default, until an admin turns it off in **Settings**, whose saved choice then wins) it files the

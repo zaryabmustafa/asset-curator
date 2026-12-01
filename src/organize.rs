@@ -690,8 +690,45 @@ fn fetch_cover(url: &str) -> Option<Vec<u8>> {
 /// Every Asset Store asset folder gets the store's cover beside the package as Info.jpg, replacing (deleting) any
 /// other Info image there. A folder is done once Info.jpg is its only Info image, so each cover is fetched once.
 /// Loose package files in flat folders get theirs when they're filed into their own folder.
+/// Whether scans replace Info images with the store cover. Off until an admin turns it on in Settings,
+/// because it deletes the folder's older Info images and can't be undone.
+pub fn replace_covers(db: &Connection) -> bool {
+    get_state(db, "replace_covers").is_some_and(|v| v == "1")
+}
+
+/// A folder's Info images, by file name.
+pub fn info_images(images: &[String]) -> Vec<String> {
+    images
+        .iter()
+        .map(|p| fname(Path::new(p)))
+        .filter(|n| n.to_lowercase().starts_with("info"))
+        .collect()
+}
+
+/// An asset folder still needs the store cover unless its only Info image is already Info.jpg.
+pub fn needs_cover(kind: &str, images: &[String]) -> bool {
+    kind == "folder" && info_images(images) != ["Info.jpg"]
+}
+
+/// What the next scan would do with covers if replacing were on: each asset folder that would get Info.jpg,
+/// the Info images that would be deleted, and the cover URL when the store has already been looked up.
+pub fn cover_preview(db: &Connection) -> Result<Vec<Value>> {
+    Ok(load_assets(db)?
+        .into_iter()
+        .filter(|a| needs_cover(&a.kind, &a.images))
+        .filter_map(|a| {
+            let id = a.packages.iter().find_map(|p| store_id(p.store.as_ref()?))?;
+            let cover = store_category(db, &id, false).1; // cache only: a preview never goes online
+            Some(
+                json!({"id": a.id, "name": a.name, "path": a.path, "thumb": a.thumb, "cover": cover,
+                        "replaces": info_images(&a.images)}),
+            )
+        })
+        .collect())
+}
+
 pub fn fetch_covers(root: &Path, db: &Connection, found: &mut [Found]) -> Result<()> {
-    if OFFLINE.load(std::sync::atomic::Ordering::Relaxed) {
+    if OFFLINE.load(std::sync::atomic::Ordering::Relaxed) || !replace_covers(db) {
         return Ok(());
     }
     let id_of_pkg = |p: &str| -> Option<String> {
@@ -707,15 +744,7 @@ pub fn fetch_covers(root: &Path, db: &Connection, found: &mut [Found]) -> Result
     let todo: Vec<(usize, String)> = found
         .iter()
         .enumerate()
-        .filter(|(_, f)| {
-            let infos: Vec<String> = f
-                .images
-                .iter()
-                .map(|p| fname(Path::new(p)))
-                .filter(|n| n.to_lowercase().starts_with("info"))
-                .collect();
-            f.kind == "folder" && infos != ["Info.jpg"]
-        })
+        .filter(|(_, f)| needs_cover(f.kind, &f.images))
         .filter_map(|(i, f)| Some((i, f.packages.iter().find_map(|p| id_of_pkg(&p.path))?)))
         .collect();
     if todo.is_empty() {
