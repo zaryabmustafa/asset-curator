@@ -177,6 +177,18 @@ fn organize_scan_undo() {
         .unwrap();
     assert_eq!(hits, 3, "trigram search finds substrings");
 
+    // covers: off by default; the preview lists the folder and the Info image a replacement would delete
+    assert!(!organize::replace_covers(&db));
+    let preview = organize::cover_preview(&db).unwrap();
+    let horse = preview
+        .iter()
+        .find(|p| p["path"] == "Old/Horse")
+        .expect("store folder needs a cover");
+    assert_eq!(horse["replaces"], serde_json::json!(["Info.PNG"]));
+    assert!(horse["cover"].is_null(), "no cover URL cached yet");
+    assert!(organize::needs_cover("folder", &["A/Info.png".into()]));
+    assert!(!organize::needs_cover("folder", &["A/Info.jpg".into()]));
+
     let dry = organize::organize(&root, &data, "_Unsorted", false, false, 0.0, "test").unwrap();
     assert_eq!((dry.moves.len(), dry.done), (2, 0));
     assert_eq!(tree(&root), before);

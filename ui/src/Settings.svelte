@@ -11,6 +11,7 @@
   let saved = $state('') // JSON of the last saved map, to know when there are changes
   let msg = $state('')
   let busy = $state(false)
+  let covers = $state(null) // cover preview: [{id, name, path, thumb, cover, replaces}]
 
   const toMap = () => Object.fromEntries(rows.filter((r) => r.from.trim()).map((r) => [r.from.trim().replace(/^\/+|\/+$/g, ''), r.to.trim().replace(/^\/+|\/+$/g, '') || null]))
   const dirty = $derived(JSON.stringify(toMap()) !== saved)
@@ -42,6 +43,13 @@
   // only the flag: a reload here would drop unsaved folder-map edits
   const setAuto = (on) => run(async () => { await send('/api/settings', { auto_file: on }); s.auto_file = on }, on ? 'The inbox is filed automatically.' : 'The inbox waits for File inbox.')
   const saveMap = (e) => (e.preventDefault(), run(async () => { await send('/api/settings', { folders: toMap() }); await load() }, 'Folder map saved. It applies to the next filing or re-sort.'))
+  const setCovers = (el) => {
+    const on = el.checked
+    if (on && !confirm('Turn on cover replacement? From the next scan, folders with a store package get the Asset Store cover as Info.jpg and their older Info images are deleted. Deleted images cannot be brought back from the Move log.')) return (el.checked = false)
+    run(async () => { await send('/api/settings', { replace_covers: on }); s.replace_covers = on }, on ? 'Covers are replaced on the next scan. Press Replace now to start one.' : 'Info images are left as they are.')
+  }
+  const previewCovers = () => run(async () => { covers = await get('/api/covers/preview') }, 'Preview ready. Nothing has changed on disk.')
+  const deletes = $derived((covers || []).reduce((n, c) => n + c.replaces.length, 0))
   const store = (path, done) => run(async () => { await send(path); await refresh() }, done)
   async function addRow() {
     rows.push({ from: '', to: '' })
@@ -123,6 +131,49 @@
       {/if}
     </div>
   </section>
+
+  <section class="srow">
+    <div class="lead">
+      <h3>Store covers</h3>
+      <p>When on, each scan saves the Asset Store cover beside a store package as <span class="mono">Info.jpg</span> and deletes that folder's older Info images.</p>
+      <p>Deleted images can't be restored from the Move log. Preview first.</p>
+    </div>
+    <div class="ctl">
+      <label class="switch">
+        <input type="checkbox" role="switch" checked={s.replace_covers} disabled={busy || s.offline} onchange={(e) => setCovers(e.target)} />
+        <span><b>Replace Info images with store covers</b>
+          <small>{s.offline ? 'Unavailable: Curator runs with --offline.' : s.replace_covers ? 'On: scans write Info.jpg and delete older Info images.' : 'Off: Info images are never touched.'}</small></span>
+      </label>
+      <div class="bar-row">
+        <button class="btn" disabled={busy} onclick={previewCovers}>Preview changes</button>
+        {#if s.replace_covers}<button class="btn" disabled={busy || summary?.job} onclick={() => store('/api/scan', 'Scanning; covers are replaced as it goes. Progress shows in the sidebar.')}><Icon name="refresh" />Replace now</button>{/if}
+      </div>
+      {#if covers}
+        {#if covers.length}
+          <dl class="stats">
+            <div><dt>Folders that would get a new cover</dt><dd>{covers.length.toLocaleString()}</dd></div>
+            <div class:warn={deletes}><dt>Info images that would be deleted</dt><dd>{deletes.toLocaleString()}</dd></div>
+          </dl>
+          <ul class="cov">
+            {#each covers.slice(0, 100) as c (c.id)}
+              <li>
+                <span class="pair">
+                  {#if c.thumb}<img src={c.thumb} alt="Current cover of {c.name}" loading="lazy" />{:else}<i class="none-img">none</i>{/if}
+                  <Icon name="arrow" size={14} />
+                  {#if c.cover}<img src={c.cover} alt="Store cover of {c.name}" loading="lazy" referrerpolicy="no-referrer" />{:else}<i class="none-img" title="The store hasn't been looked up for this product yet; the next scan does">later</i>{/if}
+                </span>
+                <span class="what"><b>{c.name}</b><span class="mono dim">{c.path}</span>
+                  <small>{c.replaces.length ? 'Deletes ' + c.replaces.join(', ') : 'Adds Info.jpg; nothing deleted'}</small></span>
+              </li>
+            {/each}
+          </ul>
+          {#if covers.length > 100}<p class="dim small">And {(covers.length - 100).toLocaleString()} more folders.</p>{/if}
+        {:else}
+          <p class="none">Nothing to change: every store folder already has its store cover.</p>
+        {/if}
+      {/if}
+    </div>
+  </section>
 {/if}
 {#key msg}{#if msg}<p class="toast" role="status">{msg.text}</p>{/if}{/key}
 
@@ -155,5 +206,16 @@
   .stats dt { font-size: 12px; color: var(--dim); }
   .stats dd { font: 600 20px var(--mono); letter-spacing: -.02em; }
   .stats .warn dd { color: var(--mag-ink); }
+  .cov { list-style: none; border: 1px solid var(--slice); background: var(--paper); max-height: 520px; overflow-y: auto; }
+  .cov li { display: flex; gap: 14px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--rule); }
+  .cov li:first-child { border-top: 0; }
+  .pair { flex: none; display: flex; gap: 6px; align-items: center; color: var(--dim); }
+  .pair img, .none-img { width: 72px; height: 48px; object-fit: cover; border: 1px solid var(--slice); background: var(--img-bg); }
+  .none-img { display: grid; place-items: center; font: 11px var(--mono); font-style: normal; color: var(--dim); background: var(--nop) 0 0 / 8px 8px; }
+  .what { min-width: 0; display: grid; gap: 2px; }
+  .what b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .what .mono { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .what small { font-size: 12px; color: var(--mag-ink); }
+  .small { font-size: 12px; }
   @media (max-width: 900px) { .srow { grid-template-columns: minmax(0, 1fr); gap: 12px; } .bar-row .dim { text-align: left; } }
 </style>

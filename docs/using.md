@@ -107,7 +107,7 @@ These views are about sorting the library. See [Organizing](organizing.md).
 
 ## Settings
 
-Admins get a **Settings** page with three parts:
+Admins get a **Settings** page with four parts:
 
 - **Inbox**: turn automatic inbox filing on or off, and see the settle time (`--settle`). This overrides
   `--watch` and survives restarts.
@@ -115,6 +115,9 @@ Admins get a **Settings** page with three parts:
   `folders.json` in the data folder. See [Organizing](organizing.md#items-not-on-the-store).
 - **Asset Store**: how many products Curator knows and how many the store hasn't answered for, with buttons to
   retry those lookups (a scan) or re-check every product (one request per second).
+- **Store covers**: whether scans replace `Info` images with the Asset Store cover (off by default), with a
+  **Preview changes** list of every folder that would change and every image that would be deleted, and
+  **Replace now** to run a scan once it is on. See [Organizing](organizing.md#covers).
 
 ## 3D preview
 

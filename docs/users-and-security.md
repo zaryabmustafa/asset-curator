@@ -49,7 +49,7 @@ can.
 | Preview, apply or discard a whole-library re-sort | | | yes |
 | Undo a run | | | yes |
 | **Scan now** | | | yes |
-| **Settings**: automatic inbox filing, folder map, Asset Store re-checks | | | yes |
+| **Settings**: automatic inbox filing, folder map, Asset Store re-checks, store covers and their preview | | | yes |
 | Manage users | | | yes |
 
 Role changes apply immediately, including to people already signed in.
