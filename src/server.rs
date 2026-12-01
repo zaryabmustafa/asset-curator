@@ -91,6 +91,7 @@ pub fn run(cfg: Config, host: &str, port: u16) -> Result<()> {
         .route("/api/undo", post(undo))
         .route("/api/scan", post(rescan))
         .route("/api/settings", get(settings_get).post(settings_save))
+        .route("/api/covers/preview", get(covers_preview))
         .route("/api/store/recheck-all", post(store_recheck_all))
         .route("/api/users", get(users_list).post(users_save))
         .route("/api/users/{name}", axum::routing::delete(users_delete))
@@ -1053,6 +1054,7 @@ async fn settings_get(State(a): S) -> R {
             .count();
         Ok(json!({
             "auto_file": organize::auto_file(&db, a.cfg.watch), "settle": a.cfg.settle, "folders": folders,
+            "replace_covers": organize::replace_covers(&db),
             "offline": organize::OFFLINE.load(std::sync::atomic::Ordering::Relaxed),
             "store": {"products": ids.len(), "unanswered": unanswered},
         }))
@@ -1064,6 +1066,7 @@ async fn settings_get(State(a): S) -> R {
 #[derive(Deserialize)]
 struct SettingsB {
     auto_file: Option<bool>,
+    replace_covers: Option<bool>,
     folders: Option<BTreeMap<String, Option<String>>>,
 }
 
@@ -1071,6 +1074,9 @@ async fn settings_save(State(a): S, Json(b): Json<SettingsB>) -> R {
     blocking(move || {
         if let Some(on) = b.auto_file {
             set_state(&db(&a)?, "auto_file", on as u8)?;
+        }
+        if let Some(on) = b.replace_covers {
+            set_state(&db(&a)?, "replace_covers", on as u8)?;
         }
         if let Some(map) = b.folders {
             // old folder -> category ("A/B") or null (leave it where it is); both stay inside the library
@@ -1119,4 +1125,9 @@ async fn store_recheck_all(State(a): S, Extension(me): Extension<User>) -> R {
         db(a)?.execute("update store_cats set checked=0", [])?;
         Ok(())
     })
+}
+
+/// Which folders a scan would give the store cover, and which Info images that would delete. Reads only.
+async fn covers_preview(State(a): S) -> R {
+    Ok(Json(json!(blocking(move || organize::cover_preview(&db(&a)?)).await?)))
 }

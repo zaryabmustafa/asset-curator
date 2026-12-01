@@ -182,7 +182,8 @@ they are. A run can be undone once. To redo it, organize again.
 
 ## Covers
 
-During every scan (unless `--offline`), each asset **folder** that holds an Asset Store package gets the store's
+Cover replacement is **off until an admin turns it on** under **Settings › Store covers**. While it is on, during
+every scan (unless `--offline`), each asset **folder** that holds an Asset Store package gets the store's
 cover image (420×280, about 20 KB) saved beside the package as `Info.jpg`. Curator downloads the cover first.
 Only once the download succeeded does it **delete every image in that folder whose name starts with `Info`**
 (`.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`, any case) and put `Info.jpg` in their place. If the store serves a
@@ -191,20 +192,24 @@ PNG instead, the file is `Info.png`.
 A folder whose only `Info` image is already `Info.jpg` is left alone, so each cover is fetched once. Loose
 package files in a category folder get no cover until they are filed into a folder of their own.
 
-Cover replacement is not a move: it is not in `moves.log` and undo does not bring the old image back. If you
-want to keep your own `Info` images, run with `--offline`.
+Cover replacement is not a move: it is not in `moves.log` and undo does not bring the old image back. So
+**Settings › Store covers › Preview changes** lists, before anything happens, every folder that would get a new
+cover (with the current and the new image side by side) and every `Info` image that would be deleted. The preview
+reads only the index and the store cache; it changes nothing and contacts nothing. Leave the switch off to keep
+your own `Info` images.
 
 ## What Curator changes on disk
 
 Curator never deletes a package or any file you put in the library, with one exception: the `Info` images
-replaced by store covers, described above. Precisely, it:
+replaced by store covers when you turn that on, described above. Precisely, it:
 
 - **moves and renames** items when filing the inbox, filing from Needs review, applying a re-sort or undoing
   (all logged and undoable, except that undo itself is not undoable);
 - **creates folders** for destinations, including the inbox and `_Duplicates`. On Linux and macOS new folders
   get mode `0775` so the share stays writable for its group (`users` on Unraid);
 - **removes folders left empty** by a move or an undo, walking upward, but never the library root or the inbox;
-- **writes covers** during scans and deletes the `Info` images they replace, as described in [Covers](#covers).
+- **writes covers** during scans and deletes the `Info` images they replace, only while **Store covers** is on in
+  Settings, as described in [Covers](#covers).
 
 Plain scans and the inbox preview never move anything.
 

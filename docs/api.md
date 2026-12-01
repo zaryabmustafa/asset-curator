@@ -59,6 +59,7 @@ curl -b jar 'http://localhost:8777/api/files?q=explosion%20wav'
 | `POST` | [`/api/scan`](#post-apiscan) | Admin |
 | `GET` | [`/api/settings`](#get-apisettings) | Admin |
 | `POST` | [`/api/settings`](#post-apisettings) | Admin |
+| `GET` | [`/api/covers/preview`](#get-apicoverspreview) | Admin |
 | `POST` | [`/api/store/recheck-all`](#post-apistorerecheck-all) | Admin |
 | `GET` | [`/api/users`](#get-apiusers) | Admin |
 | `POST` | [`/api/users`](#post-apiusers) | Admin |
@@ -342,7 +343,7 @@ Looks the asset's products up on the Asset Store now, ignoring the weekly cache,
 ### `GET /api/settings`
 
 ```json
-{"auto_file": true, "settle": 600, "folders": {"Old/Props": "3D Models/Props", "Old/Keep": null},
+{"auto_file": true, "settle": 600, "replace_covers": false, "folders": {"Old/Props": "3D Models/Props", "Old/Keep": null},
  "offline": false, "store": {"products": 2410, "unanswered": 12}}
 ```
 
@@ -352,9 +353,23 @@ item must sit unchanged before it is filed (`--settle`). `folders`: the folder m
 
 ### `POST /api/settings`
 
-Body: any of `{"auto_file": false}` and `{"folders": {...}}`. `auto_file` is saved in the index and overrides
-`--watch` from then on. `folders` replaces `folders.json`; keys and values must be paths inside the library
+Body: any of `{"auto_file": false}`, `{"replace_covers": true}` and `{"folders": {...}}`. `auto_file` is saved in
+the index and overrides `--watch` from then on. `replace_covers` (default false) lets scans replace `Info` images
+with store covers. `folders` replaces `folders.json`; keys and values must be paths inside the library
 (values may be `null`, meaning leave that folder where it is).
+
+### `GET /api/covers/preview`
+
+What scans would do if `replace_covers` were on, without changing or fetching anything: one entry per asset
+folder that would get a new cover.
+
+```json
+[{"id": "33f1439a3ead", "name": "Mega Pack", "path": "3D Models/Props/Mega Pack", "thumb": "/lib/.../Info.png",
+  "cover": "https://assetstorev1-prd-cdn.unity3d.com/...jpg", "replaces": ["Info.png", "info_old.jpg"]}]
+```
+
+`cover` is null when the product hasn't been looked up yet (the next scan does). `replaces` lists the `Info`
+images that would be deleted.
 
 ### `POST /api/store/recheck-all`
 
