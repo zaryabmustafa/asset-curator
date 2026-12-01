@@ -821,3 +821,114 @@ fn grid_thumbnails_are_small_copies() {
     assert!(thumb.split("?v=").nth(1).unwrap().parse::<u64>().unwrap() > 0);
     assert_eq!(a.images, ["/lib/GUI/Some%20HUD/Info%201.png"]);
 }
+
+#[test]
+fn plain_tar_and_broken_packages() {
+    let t = tempfile::tempdir().unwrap();
+    // Unity also imports an uncompressed .unitypackage
+    let plain = t.path().join("Plain.unitypackage");
+    fs::write(
+        &plain,
+        tar_of(&[("g1/pathname", b"Assets/A.fbx"), ("g1/asset", b"abc")]),
+    )
+    .unwrap();
+    let files: Vec<(String, u64)> = core::unitypackage_files(&plain, true)
+        .unwrap()
+        .into_iter()
+        .map(|f| (f.path, f.size))
+        .collect();
+    assert_eq!(files, [("Assets/A.fbx".to_string(), 3)]);
+    assert_eq!(
+        core::extract(&plain, "Assets/A.fbx").unwrap().as_deref(),
+        Some(&b"abc"[..])
+    );
+    assert!(core::store_meta(&plain).is_none());
+    // an unfinished copy (zeros) and a web page saved as a package are errors, not empty packages
+    for (name, bytes) in [
+        ("Zeros", vec![0u8; 4096]),
+        ("Page", b"<!DOCTYPE html><html></html>".repeat(40)),
+    ] {
+        let p = t.path().join(format!("{name}.unitypackage"));
+        fs::write(&p, bytes).unwrap();
+        let e = core::unitypackage_files(&p, false).err().unwrap().to_string();
+        assert!(e.contains("not a gzip or tar file"), "{name}: {e}");
+    }
+    // indexed before plain tars were readable: read again on the next scan
+    let data = t.path().join("data");
+    let db = core::open_db(&data).unwrap();
+    db.execute(
+        "insert into packages values('X.unitypackage',1,2.0,null,'invalid gzip header',0)",
+        [],
+    )
+    .unwrap();
+    core::open_db(&data).unwrap();
+    let m: f64 = db.query_row("select mtime from packages", [], |r| r.get(0)).unwrap();
+    assert_eq!(m, -1.0);
+}
+
+#[test]
+fn hidden_folders_are_not_assets() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path();
+    touch(&root.join(".stfolder/x"));
+    touch(&root.join("3D/.alg_meta/a.png"));
+    touch(&root.join("3D/Pack/Info.png"));
+    touch(&root.join("3D/Pack/.mayaSwatches/b.swatch")); // inside an asset: still part of it
+    let found = core::classify(root, None, "_Unsorted");
+    let names: Vec<&str> = found.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["Pack"]);
+    assert!(found[0]
+        .loose
+        .iter()
+        .any(|l| l.path.ends_with(".mayaSwatches/b.swatch")));
+}
+
+#[test]
+fn reuploads_of_the_same_version_are_not_updates() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    fake_unitypackage(
+        &root.join("Tools/Horse/Horse.unitypackage"),
+        serde_json::json!({"link": {"id": "123"}, "version": "1.3", "version_id": "5"}),
+    );
+    let db = core::open_db(&data).unwrap();
+    db.execute(
+        r#"insert into store_cats(id,cat,image,checked,latest) values('123','["Tools"]',null,1e15,'{"id":"20","name":"1.3"}')"#,
+        [],
+    )
+    .unwrap();
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    let newer = || core::load_assets(&db).unwrap()[0].latest.as_ref().unwrap()["newer"].clone();
+    assert_eq!(newer(), false, "a newer upload id, but the same version name");
+    db.execute(r#"update store_cats set latest='{"id":"21","name":"v1.4"}'"#, [])
+        .unwrap();
+    core::refresh_latest(&db).unwrap();
+    assert_eq!(newer(), true);
+}
+
+#[test]
+fn a_new_cover_shows_before_the_cover_pass_ends() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    touch(&root.join("Tools/Pack/Info.PNG"));
+    touch(&root.join("Tools/Pack/readme.txt"));
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    let mut found = core::classify(&root, None, "_Unsorted");
+    // what replace_cover does on disk
+    fs::remove_file(root.join("Tools/Pack/Info.PNG")).unwrap();
+    fs::write(root.join("Tools/Pack/Info.jpg"), b"jpg").unwrap();
+    let db = core::open_db(&data).unwrap();
+    organize::cover_saved(&db, &root, &mut found[0], &root.join("Tools/Pack/Info.jpg")).unwrap();
+    let a = &core::load_assets(&db).unwrap()[0];
+    assert_eq!(a.images, ["/lib/Tools/Pack/Info.jpg"]);
+    let thumb = a.thumb.as_deref().unwrap();
+    assert!(
+        thumb.starts_with("/thumb/Tools/Pack/Info.jpg?v=") && !thumb.ends_with("v=0"),
+        "{thumb}"
+    );
+    let loose: Vec<&str> = found[0].loose.iter().map(|l| l.path.as_str()).collect();
+    assert!(
+        loose.contains(&"Tools/Pack/Info.jpg") && !loose.contains(&"Tools/Pack/Info.PNG"),
+        "{loose:?}"
+    );
+}

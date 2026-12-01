@@ -84,10 +84,13 @@ Every move in the Move log records the name of the user who made it.
 - Stored as Argon2 hashes in `curator.db`, never in plain text.
 - A wrong sign-in takes about one second to answer, which slows down guessing. Unknown names take as long as
   wrong passwords, so the response doesn't reveal which names exist. At most four passwords are checked at once.
-- **Lockout:** after 10 failed sign-ins from one IP address within 15 minutes, that address gets
-  `429 too many failed sign-ins, try again in N minutes` until the 15 minutes (counted from its first failure)
-  are over. A successful sign-in clears the count. Behind a reverse proxy every client has the proxy's address,
-  so they share one count. The count lives in memory and starts over when Curator restarts.
+- **Lockout:** after 10 failed sign-ins for one name from one IP address within 15 minutes, signing in with that
+  name from that address gets `429 too many failed sign-ins, try again in N minutes` until the 15 minutes
+  (counted from its first failure) are over. A successful sign-in clears the count. Behind a reverse proxy every
+  client has the proxy's address, so a locked name is locked for everyone; other names still sign in. The count
+  lives in memory and starts over when Curator restarts.
+- **Headers:** Curator's pages can't be shown in a frame on another site (`frame-ancestors 'none'`) and are sent
+  with `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`.
 
 **Changing your own password.** Click your name at the bottom of the sidebar. A small form asks for your current
 password and the new one twice. You stay signed in on this device; your other sessions are signed out. The

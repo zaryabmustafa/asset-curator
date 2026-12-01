@@ -2,7 +2,7 @@
   import Icon from './Icon.svelte'
   import Tile from './Tile.svelte'
   import EmptyState from './EmptyState.svelte'
-  import { get, send, href, size, inDir, sortAssets, fullPath } from './lib.js'
+  import { get, send, href, size, inDir, sortAssets, fullPath, plural } from './lib.js'
   let { assets, summary, route, q, sort, selected, select, refresh, version, error, walking, rescan, clearSearch, can } = $props()
 
   const inboxName = $derived(summary?.inbox_name || '_Unsorted')
@@ -62,7 +62,7 @@
   <section class="strip" id="inbox" style="content-visibility:visible">
     <div class="sh">
       <h2>Inbox</h2>
-      <span class="meta">{inbox.length.toLocaleString()} items · {#if plan}{ready.length} ready to file · {count('need')} need you{#if count('wait')} · {count('wait')} waiting for the scan{/if}{:else}working out where they go…{/if}</span>
+      <span class="meta">{plural(inbox.length, 'item')} · {#if plan}{ready.length} ready to file · {count('need')} need you{#if count('wait')} · {count('wait')} waiting for the scan{/if}{:else}working out where they go…{/if}</span>
       <div class="act">
         {#if compact && inbox.length > 6}<a class="lnk" href="#/inbox">See all {inbox.length.toLocaleString()}<Icon name="chev" size={14} /></a>{/if}
         {#if can.edit}<button class="btn p" disabled={!ready.length || filing || summary?.job} onclick={fileInbox}><Icon name="check" />File inbox</button>{/if}
@@ -109,7 +109,7 @@
   </EmptyState>
 {:else if terms.length}
   {#if matches.length}
-    {@render grid(matches, 'Results', '', `${matches.length} of ${library.length} assets`)}
+    {@render grid(matches, 'Results', '', `${matches.length.toLocaleString()} of ${plural(library.length, 'asset')}`)}
   {:else}
     <EmptyState title="No assets match “{q}”">
       <p>Asset search looks at names, publishers and categories. The file you want may be inside a package.</p>
@@ -120,10 +120,10 @@
     </EmptyState>
   {/if}
 {:else if cat}
-  {@render grid(inCat, cat.split('/')[0], cat.split('/').slice(1).join(' / '), `${inCat.length} assets · ${size(inCat.reduce((s, a) => s + a.size, 0))}`)}
+  {@render grid(inCat, cat.split('/')[0], cat.split('/').slice(1).join(' / '), `${plural(inCat.length, 'asset')} · ${size(inCat.reduce((s, a) => s + a.size, 0))}`)}
 {:else if route.path === '/updates'}
   {#if outdated.length}
-    {@render grid(outdated, 'Updates', '', `${outdated.length} assets have a newer version on the Asset Store`)}
+    {@render grid(outdated, 'Updates', '', `${plural(outdated.length, 'asset has', 'assets have')} a newer version on the Asset Store`)}
   {:else}
     <EmptyState title={checked ? 'Everything is up to date' : 'Not checked yet'}>
       <p>Curator compares the version inside each package with the newest one on the Asset Store. Store pages are re-checked once a week during scans{checked ? '' : '; the first check runs after your packages are read'}.</p>
@@ -150,7 +150,7 @@
   {/if}
   {#each strips as s (s.key)}
     {@const [top, sub] = s.key.split('/')}
-    {@render grid(s.list.slice(0, 12), top, sub, `${s.list.length} assets · ${size(s.size)}`, s.list.length > 1 && [href('/c/' + s.key), `See all ${s.list.length}`], true)}
+    {@render grid(s.list.slice(0, 12), top, sub, `${plural(s.list.length, 'asset')} · ${size(s.size)}`, s.list.length > 1 && [href('/c/' + s.key), `See all ${s.list.length}`], true)}
   {:else}
     <p class="empty">Everything here is still in the inbox or waiting for review.</p>
   {/each}

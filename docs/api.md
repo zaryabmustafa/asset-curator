@@ -18,7 +18,8 @@ Errors are JSON with an `error` message:
 |---|---|
 | `401` | `{"error": "sign in first"}`: no valid session |
 | `403` | `{"error": "your role can't do this; ask an admin"}`, or `{"error": "request from another site refused"}`: a write whose `Origin` isn't this server, or (local mode) a `Host` other than `127.0.0.1`, `localhost` or `[::1]` |
-| `429` | `{"error": "too many failed sign-ins, try again in N minutes"}`: `POST /api/login` after 10 failures from this IP within 15 minutes |
+| `404` | An unknown asset, package or preview (`{"error": "not found"}`), a file that isn't there, or `{"error": "no such API endpoint"}` |
+| `429` | `{"error": "too many failed sign-ins, try again in N minutes"}`: `POST /api/login` after 10 failures for that name from this IP within 15 minutes |
 | `500` | Anything else, including invalid input, for example `{"error": "busy: Filing inbox"}` |
 
 ### Example with curl
@@ -75,9 +76,9 @@ Any other path returns the web UI.
 Body: `{"name": "sam", "password": "..."}`. Names are not case-sensitive.
 
 On success, sets the `curator_session` cookie (30 days) and returns the same object as `GET /api/me`. A wrong
-name or password returns `401 {"error": "wrong name or password"}` after about a second. After 10 failures from
-one IP address within 15 minutes, sign-in from that address returns `429` until the 15 minutes are over; a
-success clears the count.
+name or password returns `401 {"error": "wrong name or password"}` after about a second. After 10 failures for one
+name from one IP address within 15 minutes, sign-in with that name from that address returns `429` until the 15
+minutes are over; a success clears the count.
 
 ### `POST /api/logout`
 
@@ -153,7 +154,7 @@ Every asset, including those in the inbox and `_Needs Review`.
 - `thumb` is a small copy of the first image in the folder (`/thumb/{path}`, see below), or a package preview
   (`/prev/{id}`), or `null`. `images` are the full-size originals.
 - `latest` is the newest version on the Asset Store, or `null` when unknown. `newer` is true when it is newer than
-  the newest package here.
+  the newest package here, and false when its version name matches a package here (a re-upload).
 
 ### `GET /api/asset/{id}`
 
@@ -198,7 +199,8 @@ Search files inside packages and loose files.
 ```
 
 Groups are sorted by number of matches. At most 2,000 files from packages and 500 loose files are returned,
-before the `kind` filter.
+before the `kind` filter. When an asset holds several versions of a package, each of its files also has `version`:
+the version of the package it is in.
 
 ### `GET /api/inbox`
 

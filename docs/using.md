@@ -29,7 +29,8 @@ The Library view starts with the inbox: the items waiting in `_Unsorted/` and wh
 Each strip shows its first 12 assets with a **See all** link.
 
 A tile shows the cover, name, version and size. Tiles say *can't read package* when a package is damaged, and
-show `v1.0 → 1.2` when the Asset Store has a newer version.
+show `v1.0 → 1.2` when the Asset Store has a newer version. A re-upload under the same version name (often only
+for a newer Unity) is not counted as an update.
 
 The **Categories** tree in the sidebar lists top-level categories with their asset counts. Expand one to see its
 subcategories. Items in the inbox and in `_Needs Review` are not counted.
@@ -37,8 +38,9 @@ subcategories. Items in the inbox and in `_Needs Review` are not counted.
 Categories are the library's folders. A folder counts as one asset when it has an `Info` image, Unity project
 files (an `Assets` folder or `.meta` files), or no subfolders. The exception is a folder with no subfolders that
 holds two or more packages and no images, like a dump folder: it is a category, and each package in it is an
-asset. Loose packages in any category folder are assets of their own. Folders named `_Duplicates`, `#recycle`, `@eaDir` and
-`.Recycle.Bin` are skipped.
+asset. Loose packages in any category folder are assets of their own. Folders named `_Duplicates`, `#recycle`,
+`@eaDir` and `.Recycle.Bin` are skipped, and so are hidden folders (names starting with `.`, like Syncthing's
+`.stfolder`): they are never listed or moved. Inside an asset folder they stay part of the asset.
 
 ## Search
 

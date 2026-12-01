@@ -203,6 +203,19 @@ mark { background: var(--mark); color: var(--mag-ink); }
 
 .t .cap span.upd { color: var(--vio-ink); font-weight: 500; }
 .row1 .view3d { flex: none; font: 500 12px var(--sans); }
+.rv { display: grid; grid-template-columns: 84px minmax(0, 1fr) 260px 70px; gap: 14px; padding: 10px 14px; font: inherit; }
+.log-row { padding: 0 14px; min-height: 42px; font: inherit; }
+.log-row .when { flex: none; width: 180px; white-space: nowrap; }
+.log-row .why { flex: 1; min-width: 0; }
+@media (max-width: 760px) {
+  /* Needs review: name across the top, category and File below */
+  .rv { grid-template-columns: 64px minmax(0, 1fr) auto; gap: 8px 10px; padding: 10px; }
+  .rv > img, .rv > .nop { width: 64px !important; height: 43px !important; }
+  .rv > button:first-of-type { grid-column: 2 / 4; }
+  .rv > select { grid-column: 1 / 3; }
+  .log-row { padding: 0 10px; gap: 8px; }
+  .log-row .when { width: auto; }
+}
 
 .pv.kd { display: grid; place-items: center; font: 600 8.5px var(--mono); text-transform: uppercase; letter-spacing: .02em; color: var(--dim); background: var(--sheet); }
 .pv.kd.model { color: var(--vio-ink); background: var(--vio-wash); border-color: color-mix(in srgb, var(--vio) 35%, transparent); }

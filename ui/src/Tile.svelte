@@ -4,11 +4,12 @@
   let { asset, picked = false, dest = '', need = false, wait = false, onclick } = $props()
   const indexing = $derived(asset.packages.some((p) => !p.nfiles && !p.error && p.path.endsWith('.unitypackage')))
   const broken = $derived(asset.packages.some((p) => p.error))
+  let failed = $state('') // a thumb that didn't load (replaced or deleted since the list loaded)
 </script>
 
 <button class="t" class:pick={picked} class:need class:idxing={indexing} class:err={broken} {onclick} title={asset.name}>
-  {#if asset.thumb && !need}
-    <img class="img" src={asset.thumb} alt="" loading="lazy" decoding="async" />
+  {#if asset.thumb && !need && failed !== asset.thumb}
+    <img class="img" src={asset.thumb} alt="" loading="lazy" decoding="async" onerror={() => (failed = asset.thumb)} />
   {:else}
     <div class="nop">{need ? '' : 'no preview'}</div>
   {/if}
