@@ -550,14 +550,109 @@ fn unique(p: PathBuf) -> PathBuf {
     out
 }
 
-/// Remove now-empty folders upward, never the root or a kept folder (the inbox).
-fn prune_empty(root: &Path, mut d: PathBuf, keep: &[PathBuf]) {
+/// Files the OS leaves behind in folders: a folder holding only these counts as empty, and drop folders skip them.
+const JUNK: [&str; 3] = ["thumbs.db", "desktop.ini", ".ds_store"];
+
+fn is_junk(name: &str) -> bool {
+    JUNK.contains(&name.to_lowercase().as_str())
+}
+
+/// A folder holding nothing, or only OS junk files.
+fn only_junk(d: &Path) -> bool {
+    fs::read_dir(d).is_ok_and(|r| {
+        r.flatten()
+            .all(|e| e.file_type().is_ok_and(|t| t.is_file()) && is_junk(&e.file_name().to_string_lossy()))
+    })
+}
+
+/// Remove now-empty folders upward (deleting OS junk files in them first), never the root or a kept folder.
+pub fn prune_empty(root: &Path, mut d: PathBuf, keep: &[PathBuf]) {
     while d != root && d.starts_with(root) && !keep.contains(&d) {
-        if fs::read_dir(&d).map(|mut r| r.next().is_some()).unwrap_or(true) || fs::remove_dir(&d).is_err() {
+        if !only_junk(&d) {
+            return;
+        }
+        for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+            let _ = fs::remove_file(e.path());
+        }
+        if fs::remove_dir(&d).is_err() {
             return;
         }
         d = d.parent().map(Path::to_path_buf).unwrap_or_default();
     }
+}
+
+/// Move a file or folder. Across mounts (a separate drop folder, another share) a rename can't work, so it copies,
+/// checks every file's size, keeps modification times, and only then deletes the source. A failed copy is removed
+/// and the source is left as it was.
+pub fn move_path(src: &Path, dst: &Path) -> std::io::Result<()> {
+    match fs::rename(src, dst) {
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => copy_then_remove(src, dst),
+        r => r,
+    }
+}
+
+pub fn copy_then_remove(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fn copy(src: &Path, dst: &Path) -> std::io::Result<()> {
+        let m = fs::symlink_metadata(src)?;
+        if m.file_type().is_symlink() {
+            return Err(std::io::Error::other(format!(
+                "won't move a symlink: {}",
+                src.display()
+            )));
+        }
+        if m.is_dir() {
+            fs::create_dir_all(dst)?;
+            for e in fs::read_dir(src)? {
+                let e = e?;
+                copy(&e.path(), &dst.join(e.file_name()))?;
+            }
+            return Ok(());
+        }
+        if fs::copy(src, dst)? != m.len() {
+            return Err(std::io::Error::other(format!("incomplete copy of {}", src.display())));
+        }
+        // keep the modification time: settle checks and move detection rely on it
+        fs::File::options().write(true).open(dst)?.set_modified(m.modified()?)
+    }
+    if let Err(e) = copy(src, dst) {
+        let _ = if dst.is_dir() {
+            fs::remove_dir_all(dst)
+        } else {
+            fs::remove_file(dst)
+        };
+        return Err(e);
+    }
+    if src.is_dir() {
+        fs::remove_dir_all(src)
+    } else {
+        fs::remove_file(src)
+    }
+}
+
+/// Bring settled items from the drop folder (CURATOR_DROP, usually its own mount) into the library's inbox, where
+/// they are previewed and filed like anything else. Like copying a file into the inbox by hand, this isn't a
+/// logged move. Returns how many items came in.
+pub fn intake(drop: &Path, inbox_dir: &Path, settle: f64) -> usize {
+    let now = now_ms() as f64 / 1000.0;
+    let mut n = 0;
+    for e in fs::read_dir(drop).into_iter().flatten().flatten() {
+        let (p, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+        let Ok(m) = fs::symlink_metadata(&p) else { continue };
+        if name.starts_with('.') || is_junk(&name) || m.file_type().is_symlink() {
+            continue;
+        }
+        // still being copied? the newest file inside decides
+        let newest = walk_files(&p, drop).iter().map(|s| s.mtime).fold(mtime(&m), f64::max);
+        if now - newest < settle {
+            continue;
+        }
+        let dst = unique(inbox_dir.join(&name));
+        match mkdirs(inbox_dir).and_then(|_| move_path(&p, &dst)) {
+            Ok(()) => n += 1,
+            Err(e) => eprintln!("drop folder: {name}: {e}"),
+        }
+    }
+    n
 }
 
 fn mkdirs(d: &Path) -> std::io::Result<()> {
@@ -659,7 +754,7 @@ fn mv(
     dst: &Path,
 ) -> std::io::Result<()> {
     mkdirs(dst.parent().unwrap())?;
-    fs::rename(src, dst)?;
+    move_path(src, dst)?;
     writeln!(
         log,
         "{}",
@@ -896,7 +991,7 @@ pub fn undo(root: &Path, data: &Path, run: Option<&str>, by: &str) -> Result<()>
         );
         if dst.exists() && !src.exists() {
             mkdirs(src.parent().unwrap())?;
-            fs::rename(&dst, &src)?;
+            move_path(&dst, &src)?;
             prune_empty(root, dst.parent().map(Path::to_path_buf).unwrap_or_default(), &[]);
             n += 1;
         } else {
@@ -917,7 +1012,17 @@ pub fn undo(root: &Path, data: &Path, run: Option<&str>, by: &str) -> Result<()>
 
 /// Every `every` seconds: file the inbox (when the saved "auto_file" setting says so, else `file`), and re-index on the first pass, when the inbox's
 /// contents change, after moves, and at least daily. So new inbox items show up within a minute either way.
-pub fn watch(root: &Path, data: &Path, workers: usize, inbox: &str, every: u64, settle: f64, file: bool) -> ! {
+#[allow(clippy::too_many_arguments)] // the CLI's settings, passed straight through
+pub fn watch(
+    root: &Path,
+    data: &Path,
+    workers: usize,
+    inbox: &str,
+    drop: Option<&Path>,
+    every: u64,
+    settle: f64,
+    file: bool,
+) -> ! {
     // ponytail: walks the inbox each pass; fine for a drop folder, not for a huge one
     let inbox_now = || {
         walk_files(&root.join(inbox), root)
@@ -927,6 +1032,9 @@ pub fn watch(root: &Path, data: &Path, workers: usize, inbox: &str, every: u64, 
     };
     let (mut last_scan, mut seen) = (0u64, None);
     loop {
+        if let Some(d) = drop {
+            intake(d, &root.join(inbox), settle); // the inbox changes, so the scan below picks them up
+        }
         // not while a job from the web UI (filing, re-sort, undo) is moving things
         let file = !JOB_RUNNING.load(std::sync::atomic::Ordering::Relaxed)
             && connect(data).ok().map_or(file, |db| auto_file(&db, file));

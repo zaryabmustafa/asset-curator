@@ -61,7 +61,10 @@ while it is still `change-me-please` or another example password. See [Users and
 **Volumes.**
 
 - `/assets` is your library. It must be writable: organizing moves files, and scans write cover images. Mount the
-  library as one volume. Moves are plain renames, so the inbox and every category must be on the same mount.
+  library as one volume. Moves within it are plain renames.
+- `/drop` (optional) is a drop folder on its own mount, outside the library: set `CURATOR_DROP: /drop` and mount a
+  share there. Settled items move into the inbox (copied, checked, then deleted from `/drop`). See
+  [Organizing](organizing.md#the-inbox).
 - `/data` holds the index, the move log and caches. Keep it on fast local storage if you can, and outside the
   library (Curator refuses to start with its data folder inside the library). See
   [Configuration](configuration.md#the-data-folder).

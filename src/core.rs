@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex};
 use std::time::UNIX_EPOCH;
 
@@ -45,6 +45,17 @@ pub fn check_data_dir(root: &Path, data: &Path) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// The drop folder must exist outside both the library and the data folder (create it if missing).
+pub fn check_drop_dir(root: &Path, data: &Path, drop: &Path) -> Result<PathBuf> {
+    fs::create_dir_all(drop)?;
+    let d = fs::canonicalize(drop)?;
+    let shown = d.display().to_string().trim_start_matches(r"\\?\").to_string();
+    if d.starts_with(root) || root.starts_with(&d) || d.starts_with(fs::canonicalize(data)?) {
+        anyhow::bail!("the drop folder ({shown}) must be outside the library and the data folder; for a folder inside the library use CURATOR_INBOX instead");
+    }
+    Ok(d)
 }
 
 pub fn ext(p: &str) -> String {
@@ -99,7 +110,7 @@ pub fn kind_of(path: &str) -> &'static str {
     }
 }
 
-fn mtime(m: &fs::Metadata) -> f64 {
+pub fn mtime(m: &fs::Metadata) -> f64 {
     m.modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())

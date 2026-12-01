@@ -16,7 +16,6 @@
   const toMap = () => Object.fromEntries(rows.filter((r) => r.from.trim()).map((r) => [r.from.trim().replace(/^\/+|\/+$/g, ''), r.to.trim().replace(/^\/+|\/+$/g, '') || null]))
   const dirty = $derived(JSON.stringify(toMap()) !== saved)
   const cats = $derived((summary?.categories || []).map((c) => c.path))
-  const inbox = $derived(summary?.inbox_name || '_Unsorted')
 
   async function load() {
     try {
@@ -69,9 +68,13 @@
   <section class="srow">
     <div class="lead">
       <h3>Inbox</h3>
-      <p>New items in <span class="mono">{inbox}</span> show up within a minute either way. This decides whether they also get filed by themselves.</p>
+      <p>New items in the inbox show up within a minute either way. This decides whether they also get filed by themselves.</p>
     </div>
     <div class="ctl">
+      <dl class="where">
+        <div><dt>Inbox folder</dt><dd><span class="mono">{s.inbox}</span> in the library</dd></div>
+        <div><dt>Drop folder</dt><dd>{#if s.drop}<span class="mono">{s.drop}</span>, its own mount: items move into the inbox once they've sat for {span(s.settle)}{:else}<span class="dim">None. Set <span class="mono">CURATOR_DROP</span> to add one on its own mount.</span>{/if}</dd></div>
+      </dl>
       <label class="switch">
         <input type="checkbox" role="switch" checked={s.auto_file} disabled={busy} onchange={(e) => setAuto(e.target.checked)} />
         <span><b>File the inbox automatically</b>
@@ -206,6 +209,10 @@
   .stats dt { font-size: 12px; color: var(--dim); }
   .stats dd { font: 600 20px var(--mono); letter-spacing: -.02em; }
   .stats .warn dd { color: var(--mag-ink); }
+  .where { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; font-size: 12.5px; }
+  .where div { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 12px; }
+  .where dt { color: var(--dim); }
+  .where dd { overflow-wrap: anywhere; }
   .cov { list-style: none; border: 1px solid var(--slice); background: var(--paper); max-height: 520px; overflow-y: auto; }
   .cov li { display: flex; gap: 14px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--rule); }
   .cov li:first-child { border-top: 0; }

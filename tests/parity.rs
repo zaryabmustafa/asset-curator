@@ -509,3 +509,57 @@ fn sign_in_lockout() {
         "then counting starts over"
     );
 }
+
+#[test]
+fn drop_folder_moves_and_junk_cleanup() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, drop) = (t.path().join("lib"), t.path().join("drop"));
+    let inbox = root.join("Unsorted");
+    fs::create_dir_all(drop.join("Pack Folder/Sub")).unwrap();
+    fs::write(drop.join("Pack Folder/Sub/a.txt"), b"hello").unwrap();
+    fs::write(drop.join("Loose.unitypackage"), b"pkg").unwrap();
+    fs::write(drop.join("Thumbs.db"), b"junk").unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    for p in ["Pack Folder/Sub/a.txt", "Loose.unitypackage"] {
+        fs::File::options()
+            .write(true)
+            .open(drop.join(p))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    fs::create_dir_all(&root).unwrap();
+
+    // items come in (settle 0: the folders were just created), keeping contents; junk stays behind
+    assert_eq!(organize::intake(&drop, &inbox, 0.0), 2);
+    assert_eq!(fs::read(inbox.join("Pack Folder/Sub/a.txt")).unwrap(), b"hello");
+    assert!(inbox.join("Loose.unitypackage").exists());
+    assert!(!drop.join("Pack Folder").exists() && drop.join("Thumbs.db").exists());
+    // a fresh item (still being copied) waits
+    fs::write(drop.join("New.unitypackage"), b"x").unwrap();
+    assert_eq!(organize::intake(&drop, &inbox, 600.0), 0);
+
+    // the cross-mount path: copy, verify, delete the source; times kept
+    let (src, dst) = (t.path().join("src"), t.path().join("dst"));
+    fs::create_dir_all(src.join("deep")).unwrap();
+    fs::write(src.join("deep/f.bin"), vec![7u8; 4096]).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(src.join("deep/f.bin"))
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    organize::copy_then_remove(&src, &dst).unwrap();
+    assert!(!src.exists());
+    assert_eq!(fs::read(dst.join("deep/f.bin")).unwrap().len(), 4096);
+    let m = fs::metadata(dst.join("deep/f.bin")).unwrap().modified().unwrap();
+    assert!(m.duration_since(old).unwrap_or_default().as_secs() < 2);
+
+    // a folder left with only OS junk counts as empty and goes, upward until something real is found
+    fs::create_dir_all(root.join("Old/Renders")).unwrap();
+    fs::write(root.join("Old/keep.txt"), b"x").unwrap();
+    fs::write(root.join("Old/Renders/desktop.ini"), b"x").unwrap();
+    fs::write(root.join("Old/Renders/.DS_Store"), b"x").unwrap();
+    organize::prune_empty(&root, root.join("Old/Renders"), &[]);
+    assert!(!root.join("Old/Renders").exists() && root.join("Old/keep.txt").exists());
+}

@@ -12,9 +12,12 @@ struct Cli {
     /// Where the index, moves.log and folders.json live
     #[arg(long, env = "CURATOR_DATA", default_value = "curator-data", global = true)]
     data: PathBuf,
-    /// Drop folder that organize/watch sorts
-    #[arg(long, default_value = "_Unsorted", global = true)]
+    /// The inbox: a folder inside the library that Curator previews and files from, e.g. _Unsorted or Unsorted
+    #[arg(long, env = "CURATOR_INBOX", default_value = "_Unsorted", global = true)]
     inbox: String,
+    /// Optional drop folder outside the library (its own mount); settled items move into the inbox
+    #[arg(long, env = "CURATOR_DROP", global = true)]
+    drop: Option<PathBuf>,
     /// Leave items changed in the last N seconds alone (still being copied)
     #[arg(long, default_value_t = 600.0, global = true)]
     settle: f64,
@@ -85,6 +88,14 @@ fn main() -> anyhow::Result<()> {
     let shown_root = root.to_string_lossy().into_owned(); // as typed: canonical Windows paths carry a verbatim prefix
     let root = std::fs::canonicalize(&root)?;
     core::check_data_dir(&root, &c.data)?;
+    if curator::server::under(&root, &c.inbox).is_none() {
+        anyhow::bail!("CURATOR_INBOX (--inbox) must be a folder inside the library, like _Unsorted or Unsorted");
+    }
+    let drop = c
+        .drop
+        .as_deref()
+        .map(|d| core::check_drop_dir(&root, &c.data, d))
+        .transpose()?;
     match c.cmd {
         Cmd::Scan => core::scan(&root, &c.data, c.workers, &c.inbox, "command line")?,
         Cmd::Organize { all, apply } => {
@@ -106,7 +117,16 @@ fn main() -> anyhow::Result<()> {
         Cmd::Undo { run } => {
             organize::undo(&root, &c.data, run.as_deref(), "cli")?;
         }
-        Cmd::Watch { every } => organize::watch(&root, &c.data, c.workers, &c.inbox, every, c.settle, true),
+        Cmd::Watch { every } => organize::watch(
+            &root,
+            &c.data,
+            c.workers,
+            &c.inbox,
+            drop.as_deref(),
+            every,
+            c.settle,
+            true,
+        ),
         Cmd::Serve {
             host,
             port,
@@ -137,8 +157,15 @@ fn main() -> anyhow::Result<()> {
                 );
             }
             // always keep the index fresh; --watch also files the inbox by itself
-            let (r, d, i, w, s) = (root.clone(), c.data.clone(), c.inbox.clone(), c.workers, c.settle);
-            std::thread::spawn(move || organize::watch(&r, &d, w, &i, every, s, watch));
+            let (r, d, i, w, s, dr) = (
+                root.clone(),
+                c.data.clone(),
+                c.inbox.clone(),
+                c.workers,
+                c.settle,
+                drop.clone(),
+            );
+            std::thread::spawn(move || organize::watch(&r, &d, w, &i, dr.as_deref(), every, s, watch));
             let display = display_root.unwrap_or(shown_root);
             let admin = admin_password.map(|p| (admin_user, p));
             server::run(
@@ -146,6 +173,7 @@ fn main() -> anyhow::Result<()> {
                     root,
                     data: c.data,
                     inbox: c.inbox,
+                    drop,
                     display_root: display,
                     admin,
                     admin_name,

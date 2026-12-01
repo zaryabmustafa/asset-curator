@@ -14,8 +14,19 @@ How Curator decides where each item belongs, moves it there, records the move, a
 
 ## The inbox
 
-The inbox is the folder `_Unsorted` under the library root (change it with `--inbox`). Copy packages, zips,
-archives or whole asset folders into it. Each loose package file and each asset folder in it is one item.
+The inbox is the folder `_Unsorted` under the library root. Point it at another folder inside the library with
+`CURATOR_INBOX` (`--inbox`), for example an existing `Unsorted`. Copy packages, zips, archives or whole asset
+folders into it. Each loose package file and each asset folder in it is one item.
+
+**A drop folder on its own mount.** Set `CURATOR_DROP` (`--drop`) to a folder outside the library, for example a
+separate share mounted at `/drop` in Docker. Every minute, items there that haven't changed for the settle time
+(`--settle`) move into the inbox, where they are previewed and filed as usual. Hidden files and OS junk
+(`Thumbs.db`, `desktop.ini`, `.DS_Store`) are left where they are. Bringing an item in is like copying it into
+the inbox by hand: it isn't a logged move, but filing it afterwards is.
+
+**Moves across mounts.** When a move crosses mounts (the drop folder, or a library spread over several shares), a
+rename can't work, so Curator copies the item, checks that every file has the full size, keeps modification
+times, and only then deletes the original. If anything fails, the partial copy is removed and the original stays.
 
 The **Inbox** view, and the inbox strip at the top of the Library, show the waiting items, each with its
 destination or why it needs you. Curator checks the inbox every minute and re-indexes when its contents change,
@@ -207,7 +218,9 @@ replaced by store covers when you turn that on, described above. Precisely, it:
   (all logged and undoable, except that undo itself is not undoable);
 - **creates folders** for destinations, including the inbox and `_Duplicates`. On Linux and macOS new folders
   get mode `0775` so the share stays writable for its group (`users` on Unraid);
-- **removes folders left empty** by a move or an undo, walking upward, but never the library root or the inbox;
+- **removes folders left empty** by a move or an undo, walking upward, but never the library root or the inbox. A
+  folder holding only OS junk (`Thumbs.db`, `desktop.ini`, `.DS_Store`) counts as empty: those files are deleted
+  with it. Folders that were already empty before a run are left alone;
 - **writes covers** during scans and deletes the `Info` images they replace, only while **Store covers** is on in
   Settings, as described in [Covers](#covers).
 
