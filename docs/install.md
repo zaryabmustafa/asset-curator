@@ -7,10 +7,15 @@ end, and reading them over a network share is many times slower than reading loc
 
 ## Docker
 
-There is no published image yet; Docker Compose builds it from the repository.
+Each release publishes an image for amd64 and arm64: `ghcr.io/zaryabmustafa/asset-curator`. Tags: `0.1.0` (that
+exact release), `0.1` (the newest 0.1.x) and `latest`. Pin `0.1` or an exact version on a server you don't want to
+change under you.
+
+Get the compose file into an empty folder:
 
 ```sh
-git clone https://github.com/zaryabmustafa/asset-curator && cd asset-curator
+mkdir curator && cd curator
+curl -fsSLO https://raw.githubusercontent.com/zaryabmustafa/asset-curator/main/docker-compose.yml
 ```
 
 Edit `docker-compose.yml`:
@@ -18,7 +23,7 @@ Edit `docker-compose.yml`:
 ```yaml
 services:
   curator:
-    build: .
+    image: ghcr.io/zaryabmustafa/asset-curator:0.1
     container_name: curator
     # user: "99:100"          # the image already runs as 99:100 (Unraid's nobody:users)
     ports: ["8777:8777"]
@@ -37,7 +42,7 @@ services:
 Then start it:
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 docker logs -f curator
 ```
 
@@ -105,7 +110,15 @@ their machines.
 
 ## Running the binary
 
-Build it (below) or use a release binary if one is published. It is a single file with the UI inside.
+Download the archive for your system from the
+[latest release](https://github.com/zaryabmustafa/asset-curator/releases/latest), or build it (below). It is a single
+file with the UI inside. Linux builds are static (musl), so they run on any distribution.
+
+To check a download, compare it with `SHA256SUMS` from the same release, or verify where it was built:
+
+```sh
+gh attestation verify curator-v0.1.0-x86_64-unknown-linux-musl.tar.gz --repo zaryabmustafa/asset-curator
+```
 
 **Windows**
 
@@ -171,11 +184,15 @@ modification time) keep their index.
 Docker:
 
 ```sh
-git pull
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ```
 
-Binary: stop Curator, replace the file, start it again.
+With a `0.1` tag this moves to the newest 0.1.x; change the tag in `docker-compose.yml` to move to a new minor
+version. If you build from a clone instead: `git pull && docker compose up -d --build`.
+
+Binary: stop Curator, replace the file with the one from the
+[latest release](https://github.com/zaryabmustafa/asset-curator/releases/latest), start it again.
 
 Your data folder carries over; the index schema is created or extended on start. If the index ever looks wrong
 after an upgrade, rebuild it: see [How to reindex](faq.md#how-do-i-reindex-from-scratch).

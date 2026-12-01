@@ -41,16 +41,20 @@ small binary with the web UI built in; run it directly or in Docker.
 With Docker:
 
 ```sh
-git clone https://github.com/zaryabmustafa/asset-curator && cd asset-curator
+mkdir curator && cd curator
+curl -fsSLO https://raw.githubusercontent.com/zaryabmustafa/asset-curator/main/docker-compose.yml
 # edit docker-compose.yml: your library path, and CURATOR_ADMIN_PASSWORD (8+ characters)
-docker compose up -d --build
+docker compose up -d
 docker logs -f curator
 ```
+
+The image is `ghcr.io/zaryabmustafa/asset-curator` (amd64 and arm64).
 
 Open http://localhost:8777 and sign in as `admin` with the password you set. The page is usable right away and
 fills in while the first index runs. After that, only new or changed packages are read.
 
-Without Docker, build or download the `curator` binary and run:
+Without Docker, download the `curator` binary for your system from the
+[latest release](https://github.com/zaryabmustafa/asset-curator/releases/latest) and run:
 
 ```sh
 curator --root "D:/Unity Assets" serve --watch
