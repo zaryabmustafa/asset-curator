@@ -135,10 +135,12 @@ pub fn run(cfg: Config, host: &str, port: u16) -> Result<()> {
         .merge(viewer)
         .merge(editor)
         .merge(admin)
-        .merge(lib_files)
         .fallback(ui)
-        .layer(middleware::from_fn_with_state(app.clone(), request_guard))
         .layer(CompressionLayer::new())
+        // library files go out as they are: packages are already compressed, and a plain file keeps its size and
+        // byte ranges (download progress, resume)
+        .merge(lib_files)
+        .layer(middleware::from_fn_with_state(app.clone(), request_guard))
         .with_state(app);
     tokio::runtime::Runtime::new()?.block_on(async {
         let l = tokio::net::TcpListener::bind((host, port)).await?;
