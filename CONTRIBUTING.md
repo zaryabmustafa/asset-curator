@@ -19,7 +19,7 @@ Curator is small on purpose. This page covers the layout, the dev loop and what 
 
 ## Dev loop
 
-You need current stable Rust, a C toolchain (SQLite is compiled from source) and Node 22.
+You need current stable Rust, a C toolchain (SQLite is compiled from source) and Node 24 (LTS).
 
 Build the UI once so `ui/dist` exists, since the Rust build embeds it:
 

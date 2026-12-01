@@ -35,5 +35,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Node: only even-numbered (long-term support) majors
+      - dependency-name: node
+        versions: ["23.x", "25.x", "27.x", "29.x"]
     cooldown:
       default-days: 7

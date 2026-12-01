@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -105,19 +105,20 @@ fn store_category(db: &Connection, id: &str, online: bool) -> (Option<Vec<String
         return (None, None);
     }
     let (cat, image, latest) = match ureq::get(&format!("https://assetstore.unity.com/packages/slug/{id}"))
-        .set("User-Agent", UA)
+        .header("User-Agent", UA)
         .call()
     {
-        Ok(r) => {
-            let url = r.get_url().to_string();
-            let html = r.into_string().unwrap_or_default();
+        Ok(mut r) => {
+            use ureq::ResponseExt;
+            let url = r.get_uri().to_string(); // after redirects: the path carries the category
+            let html = r.body_mut().read_to_string().unwrap_or_default();
             (
                 parse_category(&url, &html, id),
                 cover_url(&html),
                 latest_version(&html, id),
             )
         }
-        Err(ureq::Error::Status(404, _)) => (None, None, None),
+        Err(ureq::Error::StatusCode(404)) => (None, None, None),
         Err(e) => {
             eprintln!("  store lookup {id}: {e}");
             return cached.map(|(v, _)| v).unwrap_or((None, None)); // transient: keep what we had, retry next run
@@ -982,19 +983,12 @@ fn fetch_cover(url: &str) -> Option<Vec<u8>> {
     if !cover_url_ok(url) {
         return None;
     }
-    let r = ureq::AgentBuilder::new()
-        .redirects(0)
-        .build()
-        .get(url)
-        .set("User-Agent", UA)
-        .call()
-        .ok()?;
+    let agent: ureq::Agent = ureq::Agent::config_builder().max_redirects(0).build().into();
+    let mut r = agent.get(url).header("User-Agent", UA).call().ok()?;
     if r.status() != 200 {
         return None;
     }
-    let mut buf = Vec::new();
-    r.into_reader().take(20 << 20).read_to_end(&mut buf).ok()?;
-    Some(buf)
+    r.body_mut().with_config().limit(20 << 20).read_to_vec().ok()
 }
 
 /// Every Asset Store asset folder gets the store's cover beside the package as Info.jpg, replacing (deleting) any
