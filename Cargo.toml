@@ -9,7 +9,7 @@ license = "MIT"
 anyhow = "1"
 argon2 = { version = "0.5", features = ["std"] } # std: OsRng for salts and session tokens
 axum = "0.8"
-blake2 = "0.10" # session tokens and cache keys; already in the tree via argon2
+blake2 = "0.11" # session tokens and cache keys; already in the tree via argon2
 clap = { version = "4", features = ["derive", "env"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 image = { version = "0.25", default-features = false, features = ["png", "tga", "tiff", "bmp"] }
