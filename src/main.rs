@@ -80,7 +80,7 @@ enum Cmd {
 }
 
 fn main() -> anyhow::Result<()> {
-    let c = Cli::parse();
+    let mut c = Cli::parse();
     organize::OFFLINE.store(c.offline, std::sync::atomic::Ordering::Relaxed);
     let root = c
         .root
@@ -88,9 +88,16 @@ fn main() -> anyhow::Result<()> {
     let shown_root = root.to_string_lossy().into_owned(); // as typed: canonical Windows paths carry a verbatim prefix
     let root = std::fs::canonicalize(&root)?;
     core::check_data_dir(&root, &c.data)?;
-    if curator::server::under(&root, &c.inbox).is_none() {
-        anyhow::bail!("CURATOR_INBOX (--inbox) must be a folder inside the library, like _Unsorted or Unsorted");
+    let inbox = core::inbox_name(&root, &c.inbox)?;
+    if curator::server::under(&root, &inbox).is_none() {
+        anyhow::bail!("CURATOR_INBOX (--inbox) must be a folder inside the library, not a link out of it");
     }
+    if inbox != c.inbox {
+        println!("inbox: using the folder {inbox:?} for CURATOR_INBOX={:?}", c.inbox);
+    } else {
+        println!("inbox: {inbox}");
+    }
+    c.inbox = inbox;
     let drop = c
         .drop
         .as_deref()

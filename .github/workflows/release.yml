@@ -5,6 +5,10 @@ name: Release
 # multi-arch Docker image (amd64 + arm64, each built natively) to GitHub Container Registry. Every artifact gets
 # a build provenance attestation (`gh attestation verify`).
 #
+# A tag with a "-" (v1.3.0-rc.1) is a prerelease: the GitHub Release is marked as one and the image doesn't move
+# `latest`. arm64 Linux runners (ubuntu-24.04-arm) only exist for public repositories, so a private repository
+# builds x86-64 Linux, Windows and macOS binaries and an amd64-only image.
+#
 # No caches here on purpose: a release must not be able to pick up anything a pull request wrote.
 
 on:
@@ -49,11 +53,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        include:
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
-          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
-          - { target: x86_64-pc-windows-msvc, os: windows-latest }
-          - { target: aarch64-apple-darwin, os: macos-latest }
+        include: ${{ fromJSON(github.event.repository.private && '[{"target":"x86_64-unknown-linux-musl","os":"ubuntu-24.04"},{"target":"x86_64-pc-windows-msvc","os":"windows-latest"},{"target":"aarch64-apple-darwin","os":"macos-latest"}]' || '[{"target":"x86_64-unknown-linux-musl","os":"ubuntu-24.04"},{"target":"aarch64-unknown-linux-musl","os":"ubuntu-24.04-arm"},{"target":"x86_64-pc-windows-msvc","os":"windows-latest"},{"target":"aarch64-apple-darwin","os":"macos-latest"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -74,6 +74,10 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q musl-tools
           echo "CC_${TARGET//-/_}=musl-gcc" >> "$GITHUB_ENV"
+      - name: Check the web UI is there
+        shell: bash
+        run: |
+          test -f ui/dist/index.html || { echo "ui/dist/index.html is missing: the web UI artifact did not arrive"; exit 1; }
       - name: Build
         shell: bash
         run: cargo build --release --locked --target "$TARGET"
@@ -121,16 +125,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Curator $GITHUB_REF_NAME" --generate-notes --verify-tag
+        run: |
+          pre=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then pre=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Curator $GITHUB_REF_NAME" --generate-notes --verify-tag "${pre[@]}"
 
   image:
     name: Image (${{ matrix.platform }})
     strategy:
       fail-fast: true
       matrix:
-        include:
-          - { platform: linux/amd64, os: ubuntu-24.04, arch: amd64 }
-          - { platform: linux/arm64, os: ubuntu-24.04-arm, arch: arm64 }
+        include: ${{ fromJSON(github.event.repository.private && '[{"platform":"linux/amd64","os":"ubuntu-24.04","arch":"amd64"}]' || '[{"platform":"linux/amd64","os":"ubuntu-24.04","arch":"amd64"},{"platform":"linux/arm64","os":"ubuntu-24.04-arm","arch":"arm64"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:
@@ -163,7 +168,7 @@ jobs:
           if-no-files-found: error
 
   manifest:
-    name: Image manifest (amd64 + arm64)
+    name: Image manifest
     needs: image
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -188,10 +193,11 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
+          flavor: latest=false
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
       - name: Create and push the multi-arch manifest
         working-directory: digests
         env:

@@ -19,14 +19,42 @@ The inbox is the folder `_Unsorted` under the library root. Point it at another 
 folders into it. Each loose package file and each asset folder in it is one item.
 
 **A drop folder on its own mount.** Set `CURATOR_DROP` (`--drop`) to a folder outside the library, for example a
-separate share mounted at `/drop` in Docker. Every minute, items there that haven't changed for the settle time
-(`--settle`) move into the inbox, where they are previewed and filed as usual. Hidden files and OS junk
-(`Thumbs.db`, `desktop.ini`, `.DS_Store`) are left where they are. Bringing an item in is like copying it into
-the inbox by hand: it isn't a logged move, but filing it afterwards is.
+separate share mounted at `/drop` in Docker. Every minute, settled items there move into the inbox, where they
+are previewed and filed as usual. An item is settled when it looks exactly the same as on the previous pass (same
+number of files, same total size, same newest modification time of any file or folder in it) **and** nothing in
+it changed in the last `--settle` seconds. The two-pass check matters because some copy tools keep the original,
+old file times. Hidden files and OS junk (`Thumbs.db`, `desktop.ini`, `.DS_Store`) are left where they are.
+Bringing an item in is like copying it into the inbox by hand: it isn't a logged move, but filing it afterwards
+is. Only one intake runs at a time, and the watcher doesn't take items in while a job started from the web UI
+runs.
+
+At startup Curator refuses a drop folder inside the library or the data folder, or one that holds either. It
+also creates and deletes a probe file (`.curator-probe`) there, and stops with an error if it can't (a read-only
+mount, or a folder owned by another user, e.g. not writable for 99:100 on unRAID).
 
 **Moves across mounts.** When a move crosses mounts (the drop folder, or a library spread over several shares), a
-rename can't work, so Curator copies the item, checks that every file has the full size, keeps modification
-times, and only then deletes the original. If anything fails, the partial copy is removed and the original stays.
+rename can't work, so Curator:
+
+1. copies the item into a hidden `.curator-incoming-<name>` beside the destination (on the destination's mount;
+   scans, the inbox preview and filing ignore names starting with `.curator-`). Nothing is ever overwritten: a
+   file whose name is already taken, for example `a.png` next to `A.png` on a share that ignores case, is an
+   error. Every copied file must have the source's full length and gets its modification time; copies are never
+   read-only, even when the original was;
+2. reads the original again. If any file was added, changed or removed while copying, it deletes the temporary
+   copy, leaves the original alone and reports "changed while copying; will retry". The drop folder retries it
+   once it has settled again;
+3. deletes exactly the files it copied, nothing else (a read-only file gets its read-only flag cleared first),
+   then removes their folders deepest first, only those that are now empty;
+4. renames the temporary copy to the destination.
+
+If the copy fails, only the temporary copy is removed and the original stays. If the very first original file
+can't be deleted, nothing has been deleted yet: the temporary copy is removed and the original stays, with an
+error. If a later one can't be deleted, the complete copy still goes to the destination (so every file is safe
+there), the files that couldn't be deleted stay where they were, and Curator logs a warning listing them. A drop
+folder item that fails either way, or that can't be copied, is skipped until something in it changes (or Curator
+restarts), so it isn't copied again every minute. If Curator is stopped in the middle of a move, a
+`.curator-incoming-*` folder may be left behind; Curator never reuses or deletes one, so check what is in it and
+remove or rename it by hand.
 
 The **Inbox** view, and the inbox strip at the top of the Library, show the waiting items, each with its
 destination or why it needs you. Curator checks the inbox every minute and re-indexes when its contents change,
@@ -205,9 +233,11 @@ package files in a category folder get no cover until they are filed into a fold
 
 Cover replacement is not a move: it is not in `moves.log` and undo does not bring the old image back. So
 **Settings › Store covers › Preview changes** lists, before anything happens, every folder that would get a new
-cover (with the current and the new image side by side) and every `Info` image that would be deleted. The preview
-reads only the index and the store cache; it changes nothing and contacts nothing. Leave the switch off to keep
-your own `Info` images.
+cover (with the current and the new image side by side) and every `Info` image that would be deleted. Curator
+builds the preview from its index and store cache only; it changes nothing and Curator contacts nothing for it.
+The new images shown in it, though, are loaded by your browser straight from Unity's servers (only covers on
+Unity's own sites are shown). Leave the switch off to keep your own `Info` images; turning it off while a scan
+is replacing covers stops it before the next folder.
 
 ## What Curator changes on disk
 

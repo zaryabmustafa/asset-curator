@@ -27,7 +27,7 @@ wins over its environment variable.
 |---|---|---|---|---|
 | `--root <path>` | `CURATOR_ROOT` | required | all | Your asset library folder |
 | `--data <path>` | `CURATOR_DATA` | `curator-data` | all | Where the index, move log and caches live; created if missing, and must be outside the library |
-| `--inbox <name>` | `CURATOR_INBOX` | `_Unsorted` | all | The inbox: a folder inside the library, e.g. `Unsorted` |
+| `--inbox <name>` | `CURATOR_INBOX` | `_Unsorted` | all | The inbox: one folder name at the library root (no `/`), e.g. `Unsorted`. If a folder there differs only in case, it is used |
 | `--drop <path>` | `CURATOR_DROP` | none | all | Optional drop folder outside the library (its own mount); settled items move into the inbox |
 | `--settle <seconds>` | | `600` | all | Leave items changed in the last N seconds alone |
 | `--workers <n>` | `CURATOR_WORKERS` | `4` | all | Packages read in parallel |

@@ -9,7 +9,7 @@
 
 Curator turns the folder (or NAS share) where you keep `.unitypackage` files into a searchable web catalog. It
 indexes every file inside every package, reads the Asset Store details Unity stores in each download, and keeps
-the folder sorted into Asset Store categories, with a drop folder that files new packages for you. It is one
+the folder sorted into Asset Store categories, with an inbox folder that files new packages for you. It is one
 small binary with the web UI built in; run it directly or in Docker.
 
 ![Curator library view](docs/images/library.png)

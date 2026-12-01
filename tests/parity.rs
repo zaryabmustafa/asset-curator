@@ -530,7 +530,13 @@ fn drop_folder_moves_and_junk_cleanup() {
     }
     fs::create_dir_all(&root).unwrap();
 
-    // items come in (settle 0: the folders were just created), keeping contents; junk stays behind
+    // items come in once unchanged since the previous pass (settle 0: the folders were just created), keeping
+    // contents; junk stays behind
+    assert_eq!(
+        organize::intake(&drop, &inbox, 0.0),
+        0,
+        "the first pass only records them"
+    );
     assert_eq!(organize::intake(&drop, &inbox, 0.0), 2);
     assert_eq!(fs::read(inbox.join("Pack Folder/Sub/a.txt")).unwrap(), b"hello");
     assert!(inbox.join("Loose.unitypackage").exists());
@@ -538,6 +544,7 @@ fn drop_folder_moves_and_junk_cleanup() {
     // a fresh item (still being copied) waits
     fs::write(drop.join("New.unitypackage"), b"x").unwrap();
     assert_eq!(organize::intake(&drop, &inbox, 600.0), 0);
+    assert_eq!(organize::intake(&drop, &inbox, 600.0), 0, "unchanged, but too recent");
 
     // the cross-mount path: copy, verify, delete the source; times kept
     let (src, dst) = (t.path().join("src"), t.path().join("dst"));
@@ -563,3 +570,181 @@ fn drop_folder_moves_and_junk_cleanup() {
     organize::prune_empty(&root, root.join("Old/Renders"), &[]);
     assert!(!root.join("Old/Renders").exists() && root.join("Old/keep.txt").exists());
 }
+
+fn incoming_left(dir: &Path) -> bool {
+    fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with(".curator-incoming-"))
+}
+
+#[test]
+fn cross_mount_move_never_loses_data() {
+    let t = tempfile::tempdir().unwrap();
+    let (src, inbox) = (t.path().join("src"), t.path().join("inbox"));
+    fs::create_dir_all(src.join("deep")).unwrap();
+    fs::create_dir_all(&inbox).unwrap();
+    fs::write(src.join("deep/f.bin"), b"v1").unwrap();
+    let dst = inbox.join("src");
+
+    // a source file changes between copy and delete: source kept, temporary copy removed, nothing in the inbox
+    let e = organize::copy_then_remove_hooked(&src, &dst, || fs::write(src.join("deep/f.bin"), b"v2!").unwrap())
+        .unwrap_err();
+    assert!(e.to_string().contains("changed while copying"), "{e}");
+    assert_eq!(fs::read(src.join("deep/f.bin")).unwrap(), b"v2!");
+    assert_eq!(fs::read_dir(&inbox).unwrap().count(), 0);
+
+    // the temporary name is taken (create_new): an error, the source kept, and what was there left alone
+    fs::write(inbox.join(".curator-incoming-src"), b"not ours").unwrap();
+    let e = organize::copy_then_remove(&src, &dst).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{e}");
+    assert!(src.join("deep/f.bin").exists() && !dst.exists());
+    assert_eq!(fs::read(inbox.join(".curator-incoming-src")).unwrap(), b"not ours");
+    fs::remove_file(inbox.join(".curator-incoming-src")).unwrap();
+
+    // the destination exists: never overwritten
+    fs::write(inbox.join("taken"), b"keep").unwrap();
+    assert!(organize::copy_then_remove(&src, &inbox.join("taken")).is_err());
+    assert_eq!(fs::read(inbox.join("taken")).unwrap(), b"keep");
+    assert!(src.join("deep/f.bin").exists());
+
+    // a read-only source file is copied (the copy writable) and deleted
+    let ro = src.join("deep/ro.txt");
+    fs::write(&ro, b"ro").unwrap();
+    let mut perm = fs::metadata(&ro).unwrap().permissions();
+    perm.set_readonly(true);
+    fs::set_permissions(&ro, perm).unwrap();
+    assert!(organize::copy_then_remove(&src, &dst).unwrap());
+    assert!(!src.exists() && !incoming_left(&inbox));
+    assert_eq!(fs::read(dst.join("deep/ro.txt")).unwrap(), b"ro");
+    assert!(!fs::metadata(dst.join("deep/ro.txt")).unwrap().permissions().readonly());
+    assert_eq!(fs::read(dst.join("deep/f.bin")).unwrap(), b"v2!");
+
+    // Curator's temporary copies are never part of the library
+    fs::create_dir_all(inbox.join(".curator-incoming-x")).unwrap();
+    fs::write(inbox.join(".curator-incoming-x/a.unitypackage"), b"x").unwrap();
+    assert!(core::walk_files(&inbox, &inbox)
+        .iter()
+        .all(|s| !s.path.contains(".curator-")));
+    assert!(core::classify(t.path(), Some(&inbox), "inbox")
+        .iter()
+        .all(|a| !a.path.contains(".curator-")));
+}
+
+/// Windows: a file another program holds open without sharing delete can't be deleted, so both kinds of delete
+/// failure can be tested.
+#[cfg(windows)]
+#[test]
+fn cross_mount_move_when_the_source_cant_be_deleted() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let t = tempfile::tempdir().unwrap();
+    let (src, dst) = (t.path().join("src"), t.path().join("dst"));
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("a.bin"), b"a").unwrap();
+    fs::write(src.join("b.bin"), b"b").unwrap();
+    // FILE_SHARE_READ only: others may read it, not delete it
+    let hold = |n: &str| {
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(src.join(n))
+            .unwrap()
+    };
+
+    // the first file can't go: nothing deleted, the copy dropped
+    let h = hold("a.bin");
+    assert!(organize::copy_then_remove(&src, &dst).is_err());
+    drop(h);
+    assert!(src.join("a.bin").exists() && src.join("b.bin").exists());
+    assert!(!dst.exists() && !incoming_left(t.path()));
+
+    // a later one can't go: the complete copy is kept, the leftover stays, and the result says so
+    let h = hold("b.bin");
+    assert!(!organize::copy_then_remove(&src, &dst).unwrap());
+    drop(h);
+    assert_eq!(fs::read(dst.join("a.bin")).unwrap(), b"a");
+    assert_eq!(fs::read(dst.join("b.bin")).unwrap(), b"b");
+    assert!(!src.join("a.bin").exists() && src.join("b.bin").exists());
+}
+
+#[test]
+fn junk_names_and_drop_checks() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("lib");
+
+    // only OS junk files are deleted, never something else in the folder
+    let d = root.join("Mixed");
+    fs::create_dir_all(&d).unwrap();
+    for n in ["Thumbs.db", "desktop.ini", "real.txt"] {
+        fs::write(d.join(n), b"x").unwrap();
+    }
+    organize::prune_empty(&root, d.clone(), &[]);
+    assert!(
+        d.join("Thumbs.db").exists() && d.join("real.txt").exists(),
+        "not empty: left alone"
+    );
+    organize::remove_junk(&d);
+    assert!(!d.join("Thumbs.db").exists() && !d.join("desktop.ini").exists() && d.join("real.txt").exists());
+
+    // folders are numbered after their whole name, files before their extension
+    fs::create_dir_all(root.join("Pack v1.2")).unwrap();
+    assert_eq!(
+        organize::unique(root.join("Pack v1.2"), true),
+        root.join("Pack v1.2 (2)")
+    );
+    fs::write(root.join("a.png"), b"x").unwrap();
+    assert_eq!(organize::unique(root.join("a.png"), false), root.join("a (2).png"));
+    assert_eq!(organize::unique(root.join("free"), true), root.join("free"));
+
+    // the drop folder can't hold the data folder (nor sit in it or the library), and must be writable
+    let drop = t.path().join("drop");
+    let root = fs::canonicalize(&root).unwrap(); // as main passes it
+    for d in [t.path().join("data"), drop.join("data")] {
+        fs::create_dir_all(d).unwrap(); // check_data_dir makes it first
+    }
+    let e = core::check_drop_dir(&root, &drop.join("data"), &drop).unwrap_err();
+    assert!(e.to_string().contains("must be outside"), "{e}");
+    let e = core::check_drop_dir(&root, &t.path().join("data"), &root.join("in")).unwrap_err();
+    assert!(e.to_string().contains("must be outside"), "{e}");
+    core::check_drop_dir(&root, &t.path().join("data"), &drop).unwrap();
+    assert!(!drop.join(".curator-probe").exists(), "probe removed");
+
+    // the inbox is one folder name at the library root; an existing folder's spelling wins
+    fs::create_dir_all(root.join("Unsorted")).unwrap();
+    let name = |s| core::inbox_name(&root, s).ok();
+    assert_eq!(name("/Unsorted/").as_deref(), Some("Unsorted"));
+    assert_eq!(name("unsorted").as_deref(), Some("Unsorted"));
+    assert_eq!(name(r"\_Inbox\").as_deref(), Some("_Inbox"), "not there yet: as given");
+    for bad in ["a/b", r"a\b", ".", "..", "", "/", "..."] {
+        assert_eq!(name(bad), None, "{bad}");
+    }
+    if cfg!(windows) {
+        assert_eq!(name("C:"), None);
+    }
+}
+
+#[test]
+fn cover_preview_shows_file_names() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    fake_unitypackage(
+        &root.join("Tools/Kit/Kit.unitypackage"),
+        serde_json::json!({"link": {"id": "777"}}),
+    );
+    touch(&root.join("Tools/Kit/Info Big.png"));
+    let db = core::open_db(&data).unwrap();
+    // a cached cover from anywhere but Unity's sites is never offered
+    db.execute(
+        "insert into store_cats(id,cat,image,checked,latest) values('777','[\"Tools\"]','https://evil.example/a.jpg',1e15,'{}')",
+        [],
+    )
+    .unwrap();
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    let p = organize::cover_preview(&db).unwrap();
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0]["replaces"], serde_json::json!(["Info Big.png"]));
+    assert!(p[0]["cover"].is_null());
+}
+
+// Not tested: fetch_covers stopping when the setting is turned off mid-run. It needs the Asset Store (network)
+// and a second thread turning the setting off between two downloads.

@@ -47,15 +47,48 @@ pub fn check_data_dir(root: &Path, data: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The drop folder must exist outside both the library and the data folder (create it if missing).
+/// The drop folder must exist outside both the library and the data folder, neither inside the other (it is
+/// created if missing), and Curator must be able to create and delete files in it.
 pub fn check_drop_dir(root: &Path, data: &Path, drop: &Path) -> Result<PathBuf> {
     fs::create_dir_all(drop)?;
     let d = fs::canonicalize(drop)?;
+    let data = fs::canonicalize(data)?;
     let shown = d.display().to_string().trim_start_matches(r"\\?\").to_string();
-    if d.starts_with(root) || root.starts_with(&d) || d.starts_with(fs::canonicalize(data)?) {
-        anyhow::bail!("the drop folder ({shown}) must be outside the library and the data folder; for a folder inside the library use CURATOR_INBOX instead");
+    if d.starts_with(root) || root.starts_with(&d) || d.starts_with(&data) || data.starts_with(&d) {
+        anyhow::bail!("the drop folder ({shown}) must be outside the library and the data folder (and not hold either); for a folder inside the library use CURATOR_INBOX instead");
+    }
+    let probe = d.join(".curator-probe");
+    if let Err(e) = fs::write(&probe, b"").and_then(|_| fs::remove_file(&probe)) {
+        anyhow::bail!("Curator can't create and delete files in the drop folder ({shown}): {e}. Is it mounted read-only, or owned by another user (on unRAID it must be writable for 99:100)?");
     }
     Ok(d)
+}
+
+/// CURATOR_INBOX as one folder name at the library root ("/Unsorted/" -> "Unsorted"). When a folder there has the
+/// same name in another case ("unsorted" vs "Unsorted"), its on-disk name is used.
+pub fn inbox_name(root: &Path, raw: &str) -> Result<String> {
+    let name = raw.trim_matches(['/', '\\']);
+    let one = matches!(
+        Path::new(name).components().collect::<Vec<_>>()[..],
+        [std::path::Component::Normal(_)]
+    );
+    // trimmed: ".", "..", "..." and names Windows trims to nothing
+    if !one || name.contains(['/', '\\']) || name.trim_end_matches(['.', ' ']).is_empty() {
+        anyhow::bail!("CURATOR_INBOX (--inbox) must be one folder name at the library root, like _Unsorted or Unsorted (got {raw:?})");
+    }
+    let on_disk: Vec<String> = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.to_lowercase() == name.to_lowercase())
+        .collect();
+    Ok(if on_disk.iter().any(|n| n == name) {
+        name.to_string()
+    } else {
+        on_disk.into_iter().next().unwrap_or_else(|| name.to_string())
+    })
 }
 
 pub fn ext(p: &str) -> String {
@@ -502,10 +535,18 @@ pub struct Found {
     pub loose: Vec<Stat>,
 }
 
+/// Curator's work in progress (a move's `.curator-incoming-*` copy, a cover download): never part of the library.
+pub fn curator_temp(name: &str) -> bool {
+    name.starts_with(".curator-")
+}
+
 pub fn walk_files(d: &Path, root: &Path) -> Vec<Stat> {
     let (mut out, mut stack) = (Vec::new(), vec![d.to_path_buf()]);
     while let Some(dir) = stack.pop() {
         for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if curator_temp(&e.file_name().to_string_lossy()) {
+                continue;
+            }
             let Ok(m) = e.metadata() else { continue };
             if m.is_dir() {
                 stack.push(e.path());
@@ -539,6 +580,9 @@ pub fn classify(root: &Path, start: Option<&Path>, inbox: &str) -> Vec<Found> {
         }
         let (mut dirs, mut files) = (Vec::new(), Vec::new());
         for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+            if curator_temp(&e.file_name().to_string_lossy()) {
+                continue;
+            }
             match e.file_type() {
                 Ok(t) if t.is_dir() => dirs.push(e.path()),
                 Ok(t) if t.is_file() => files.push(e.path()),
