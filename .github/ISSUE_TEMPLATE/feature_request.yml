@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest something Curator should find, show, sort or do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Curator works on your files, so a few things stay as they are on purpose: every move is logged and can be undone, re-sorts are previewed first, it runs on your own machine and sends nothing anywhere except Asset Store lookups.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: Describe the problem or the need, not only the solution. What is hard to find or keep tidy in your library?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could Curator help?
+  - type: input
+    id: library
+    attributes:
+      label: Your library
+      placeholder: About 3,000 packages on a NAS, team of 5 / personal collection on one PC
+  - type: textarea
+    id: other
+    attributes:
+      label: Anything else?
+      description: Screenshots, other tools that do this, or links.

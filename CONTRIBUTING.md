@@ -69,6 +69,20 @@ then publishes binaries for Linux (static, x86_64 and arm64), Windows and macOS 
 `SHA256SUMS`, and a multi-arch image at `ghcr.io/zaryabmustafa/asset-curator`. Check an artifact with
 `gh attestation verify <file> --repo zaryabmustafa/asset-curator`.
 
+### Repository settings (maintainers)
+
+`main` and `v*` tags are protected by the two rulesets in [`.github/rulesets`](.github/rulesets): pull requests only,
+linear history, the CI checks must pass, no force-pushes or deletion, and release tags can't be moved. GitHub only
+allows rulesets on private repositories with a paid plan, so apply them once the repository is public:
+
+```sh
+gh api -X POST repos/zaryabmustafa/asset-curator/rulesets --input .github/rulesets/protect-main.json
+gh api -X POST repos/zaryabmustafa/asset-curator/rulesets --input .github/rulesets/protect-release-tags.json
+```
+
+Also enable **private vulnerability reporting** then (Settings › Code security), and upload
+[`assets/brand/social-preview.png`](assets/brand/social-preview.png) under Settings › General › Social preview.
+
 ## Code style
 
 - Small and boring. Prefer the standard library and the dependencies already in `Cargo.toml` and
