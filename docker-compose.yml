@@ -1,6 +1,8 @@
+# Download this file into an empty folder, edit the marked lines, then: docker compose up -d
 services:
   curator:
-    build: .
+    image: ghcr.io/zaryabmustafa/asset-curator:0.1   # 0.1.x updates; :latest for newest, or a fixed 0.1.0
+    # build: .                                      # instead of image:, to build from a clone of the repository
     container_name: curator
     # user: "99:100"          # the image already runs as 99:100 (Unraid's nobody:users); set another uid:gid here
     ports: ["8777:8777"]
