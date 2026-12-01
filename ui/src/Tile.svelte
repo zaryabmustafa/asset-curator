@@ -7,11 +7,12 @@
   // a newer upload under the same version name: the publisher re-uploaded it
   const bare = (v) => String(v ?? '').trim().replace(/^v/i, '')
   const reupload = $derived(!!asset.latest?.newer && bare(asset.version) === bare(asset.latest.name))
+  let failed = $state('') // a thumb that didn't load (replaced or deleted since the list loaded)
 </script>
 
 <button class="t" class:pick={picked} class:need class:idxing={indexing} class:err={broken} {onclick} title={asset.name}>
-  {#if asset.thumb && !need}
-    <img class="img" src={asset.thumb} alt="" loading="lazy" decoding="async" />
+  {#if asset.thumb && !need && failed !== asset.thumb}
+    <img class="img" src={asset.thumb} alt="" loading="lazy" decoding="async" onerror={() => (failed = asset.thumb)} />
   {:else}
     <div class="nop">{need ? '' : 'no preview'}</div>
   {/if}

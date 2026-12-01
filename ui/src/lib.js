@@ -26,6 +26,8 @@ export function href(path, params = {}) {
 }
 
 export const size = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? Math.round(n / 1e6) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB')
+/** "1 item", "2 items" */
+export const plural = (n, one, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`
 export const libUrl = (p) => '/lib/' + p.split('/').map(encodeURIComponent).join('/')
 export const storeId = (a) => a.packages.map((p) => p.store?.link?.id ?? p.store?.id).find(Boolean)
 export const inDir = (path, dir) => path.startsWith(dir + '/')

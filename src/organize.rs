@@ -1106,15 +1106,41 @@ pub fn fetch_covers(root: &Path, db: &Connection, found: &mut [Found]) -> Result
             .1
             .and_then(|url| replace_cover(&url, &root.join(&found[*i].path)))
         {
-            found[*i]
-                .images
-                .retain(|x| !fname(Path::new(x)).to_lowercase().starts_with("info"));
-            found[*i].images.insert(0, rel(&p, root));
+            cover_saved(db, root, &mut found[*i], &p)?;
             saved += 1;
         }
         set_state(db, "scan_done", n + 1)?;
     }
     println!("covers: saved {saved} of {}", todo.len());
+    Ok(())
+}
+
+/// A new cover replaced the folder's Info images: point the walk and the index at it now, not when the whole cover
+/// pass ends (the old images are already gone, so the grid would show broken images until then).
+pub fn cover_saved(db: &Connection, root: &Path, f: &mut Found, cover: &Path) -> Result<()> {
+    let info = |x: &str| fname(Path::new(x)).to_lowercase().starts_with("info") && IMG_EXT.contains(&ext(x).as_str());
+    let here = |x: &str| Path::new(x).parent() == Some(Path::new(&f.path));
+    let img = rel(cover, root);
+    f.images.retain(|x| !info(x));
+    f.images.insert(0, img.clone());
+    f.loose.retain(|l| !(here(&l.path) && info(&l.path)));
+    let m = fs::metadata(cover)?;
+    f.loose.push(Stat {
+        path: img,
+        size: m.len(),
+        mtime: mtime(&m),
+    });
+    let (images, thumb) = image_urls(f);
+    let j: Option<String> = db
+        .query_row("select json from assets where id=?", [&f.id], |r| r.get(0))
+        .ok();
+    if let Some(mut a) = j.and_then(|j| serde_json::from_str::<Asset>(&j).ok()) {
+        (a.images, a.thumb) = (images, thumb);
+        db.execute(
+            "update assets set json=? where id=?",
+            params![serde_json::to_string(&a)?, a.id],
+        )?;
+    }
     Ok(())
 }
 

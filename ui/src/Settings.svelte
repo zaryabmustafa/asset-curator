@@ -2,7 +2,7 @@
   import Icon from './Icon.svelte'
   import EmptyState from './EmptyState.svelte'
   import { tick } from 'svelte'
-  import { get, send } from './lib.js'
+  import { get, send, plural as count } from './lib.js'
   let { summary, refresh } = $props()
 
   let s = $state(null) // {auto_file, settle, folders, offline, store: {products, unanswered}}
@@ -56,7 +56,6 @@
     ;[...document.querySelectorAll('.map input')].at(-2)?.focus() // the new row's old-folder field
   }
   const minutes = (n) => (n < 90 ? 'about a minute' : `about ${Math.round(n / 60)} minutes`)
-  const count = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'}`
   const span = (sec) => (sec >= 3600 && sec % 3600 === 0 ? count(sec / 3600, 'hour') : sec >= 60 ? count(Math.round(sec / 60), 'minute') : count(sec, 'second'))
 </script>
 

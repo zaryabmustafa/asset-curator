@@ -57,8 +57,9 @@ An admin can press **Scan now** in the sidebar to scan now.
 ## A tile says "can't read package"
 
 The package couldn't be read, usually because it is damaged or was only partly downloaded or copied. The scan log
-shows the error, for example `ERROR invalid gzip header`. Download it again from Unity, replace the file, and
-scan again.
+shows the error, for example `ERROR not a gzip or tar file` or `ERROR corrupt deflate stream`. Download it again
+from Unity, replace the file, and scan again. Uncompressed `.unitypackage` files (a plain tar) are read like
+compressed ones.
 
 ## The contents of .rar and .7z files aren't listed
 

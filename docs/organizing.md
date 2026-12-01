@@ -189,7 +189,7 @@ categories:
 3. Press **Apply N moves**, or **Discard**. Items that moved or vanished since the preview are skipped. After the
    moves, Curator rescans.
 
-What a re-sort leaves alone: `_Duplicates/`, items mapped to `null` in `folders.json`, and items without a store
+What a re-sort leaves alone: `_Duplicates/`, hidden folders (names starting with `.`), items mapped to `null` in `folders.json`, and items without a store
 category that already sit under a store top-level folder (`2D`, `3D`, `Add-Ons`, `Audio`, `Decentralization`,
 `Essentials`, `Templates`, `Tools`, `VFX`) or in `_Needs Review`. Store packages are moved to their current
 category even if they were sorted before.

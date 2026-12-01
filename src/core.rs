@@ -174,16 +174,25 @@ pub struct Inner {
     pub preview: Option<Vec<u8>>,
 }
 
-type Entry<'a> = tar::Entry<'a, flate2::read::GzDecoder<BufReader<File>>>;
+type Entry<'a> = tar::Entry<'a, Box<dyn Read>>;
 
-/// Stream a .unitypackage (tar.gz of <guid>/<leaf> entries): f(guid, leaf, entry) for each, until f returns true.
+/// Stream a .unitypackage (tar.gz of <guid>/<leaf> entries, or a plain tar, which Unity imports too):
+/// f(guid, leaf, entry) for each, until f returns true.
 fn each_entry(path: &Path, mut f: impl FnMut(String, &str, &mut Entry) -> Result<bool>) -> Result<()> {
-    let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(BufReader::with_capacity(
-        1 << 20,
-        File::open(path)?,
-    )));
+    use std::io::BufRead;
+    let mut r = BufReader::with_capacity(1 << 20, File::open(path)?);
+    let gz = r.fill_buf()?.starts_with(&[0x1f, 0x8b]);
+    let r: Box<dyn Read> = if gz {
+        Box::new(flate2::read::GzDecoder::new(r))
+    } else {
+        Box::new(r)
+    };
+    let not_tar = |e: std::io::Error| anyhow::anyhow!("not a gzip or tar file ({e})");
+    let mut ar = tar::Archive::new(r);
+    let mut any = false;
     for e in ar.entries()? {
-        let mut e = e?;
+        let mut e = if gz { e? } else { e.map_err(not_tar)? };
+        any = true;
         let name = e.path()?.to_string_lossy().trim_start_matches("./").to_string();
         let Some((guid, leaf)) = name.split_once('/') else {
             continue;
@@ -192,6 +201,8 @@ fn each_entry(path: &Path, mut f: impl FnMut(String, &str, &mut Entry) -> Result
             break;
         }
     }
+    // zeros (an unfinished copy) read as an empty tar
+    anyhow::ensure!(gz || any, "not a gzip or tar file");
     Ok(())
 }
 
@@ -595,7 +606,8 @@ pub fn classify(root: &Path, start: Option<&Path>, inbox: &str) -> Vec<Found> {
     };
     let (mut out, mut stack) = (Vec::new(), vec![(start.clone(), cats0)]);
     while let Some((d, cats)) = stack.pop() {
-        if d != root && SKIP_DIRS.contains(&fname(&d).as_str()) {
+        // hidden folders (.stfolder, .stversions, .alg_meta) are tool data, not assets: never listed or moved
+        if d != root && (SKIP_DIRS.contains(&fname(&d).as_str()) || fname(&d).starts_with('.')) {
             continue;
         }
         let (mut dirs, mut files) = (Vec::new(), Vec::new());
@@ -730,6 +742,9 @@ pub fn open_db(data: &Path) -> Result<Connection> {
         create table if not exists state(key text primary key, value text);",
     )?;
     let _ = db.execute("alter table store_cats add column latest text", []); // added later; fails once it exists
+
+    // packages indexed before plain-tar .unitypackages were readable: read again on the next scan
+    db.execute("update packages set mtime=-1 where error='invalid gzip header'", [])?;
     Ok(db)
 }
 
@@ -943,6 +958,23 @@ pub fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
+/// A folder's image URLs, and its card image: a grid-sized copy of the first one, where v changes with the file
+/// so browsers can keep each version for good.
+pub fn image_urls(f: &Found) -> (Vec<String>, Option<String>) {
+    let thumb = f.images.first().map(|img| {
+        let v = f
+            .loose
+            .iter()
+            .find(|l| &l.path == img)
+            .map_or(0, |l| (l.mtime * 1000.0) as u64);
+        format!("/thumb/{}?v={v}", url_path(img))
+    });
+    (
+        f.images.iter().map(|p| format!("/lib/{}", url_path(p))).collect(),
+        thumb,
+    )
+}
+
 /// Assets are cheap to rebuild from the walk + package table, so every scan rewrites them.
 fn rebuild_assets(db: &Connection, found: &[Found]) -> Result<()> {
     let meta: HashMap<String, (Option<Value>, Option<String>, usize)> = db
@@ -979,13 +1011,9 @@ fn rebuild_assets(db: &Connection, found: &[Found]) -> Result<()> {
             })
             .collect();
         packages.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
-        let images: Vec<String> = f.images.iter().map(|p| format!("/lib/{}", url_path(p))).collect();
-        let thumb = match f.images.first() {
-            // a grid-sized copy; v changes with the file, so browsers can keep each version for good
-            Some(img) => {
-                let v = f.loose.iter().find(|l| &l.path == img).map_or(0, |l| (l.mtime * 1000.0) as u64);
-                Some(format!("/thumb/{}?v={v}", url_path(img)))
-            }
+        let (images, thumb) = image_urls(f);
+        let thumb = match thumb {
+            Some(t) => Some(t),
             None => packages.iter().find_map(|p| {
                 t.query_row(
                     "select id from files where pkg=? and preview is not null order by (path like '%.prefab') desc limit 1",

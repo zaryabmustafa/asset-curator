@@ -42,9 +42,10 @@ struct App {
     job: Mutex<Option<String>>, // ponytail: one background job at a time (re-sort plan, apply, scan)
     /// password checks running at once: argon2 is slow on purpose, so guesses can't hog every thread
     argon: tokio::sync::Semaphore,
-    /// failed sign-ins per client: (count, first failure ms)
-    // ponytail: by connecting IP; behind a reverse proxy every client shares the proxy's IP (and its lockout)
-    fails: Mutex<HashMap<IpAddr, (u32, u64)>>,
+    /// failed sign-ins per client and name: (count, first failure ms)
+    // ponytail: by connecting IP; behind a reverse proxy every client shares the proxy's IP, so a name's lockout
+    // is everyone's (other names still sign in)
+    fails: Mutex<HashMap<(IpAddr, String), (u32, u64)>>,
     /// the last inbox preview and when it was finished: one walk of the inbox at a time
     inbox_plan: Mutex<Option<(Instant, Value)>>,
 }
@@ -58,11 +59,26 @@ struct Ui;
 pub struct E(anyhow::Error);
 impl IntoResponse for E {
     fn into_response(self) -> Response {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": self.0.to_string()})),
-        )
-            .into_response()
+        // a row or file that isn't there (an unknown id, a cover replaced since the page loaded) is a 404
+        let no_row = matches!(
+            self.0.downcast_ref::<rusqlite::Error>(),
+            Some(rusqlite::Error::QueryReturnedNoRows)
+        );
+        let no_file = self
+            .0
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        let status = if no_row || no_file {
+            StatusCode::NOT_FOUND
+        } else {
+            StatusCode::INTERNAL_SERVER_ERROR
+        };
+        let error = if no_row {
+            "not found".to_string()
+        } else {
+            self.0.to_string()
+        };
+        (status, Json(json!({ "error": error }))).into_response()
     }
 }
 impl<T: Into<anyhow::Error>> From<T> for E {
@@ -314,8 +330,8 @@ async fn login(
     headers: axum::http::HeaderMap,
     Json(b): Json<LoginB>,
 ) -> Result<Response, E> {
-    let ip = addr.ip();
-    if let Some(m) = locked_minutes(a.fails.lock().unwrap().get(&ip).copied(), now_ms()) {
+    let key = (addr.ip(), b.name.trim().to_lowercase());
+    if let Some(m) = locked_minutes(a.fails.lock().unwrap().get(&key).copied(), now_ms()) {
         let error = format!(
             "too many failed sign-ins, try again in {m} minute{}",
             if m == 1 { "" } else { "s" }
@@ -333,7 +349,7 @@ async fn login(
     };
     Ok(match found {
         Some((token, user)) => {
-            a.fails.lock().unwrap().remove(&ip);
+            a.fails.lock().unwrap().remove(&key);
             let cookie = format!(
                 "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{}",
                 30 * 86_400,
@@ -346,8 +362,8 @@ async fn login(
                 let now = now_ms();
                 let mut f = a.fails.lock().unwrap();
                 f.retain(|_, (_, since)| now < *since + LOCK_MS); // forget old failures so the map stays small
-                let n = one_more_failure(f.get(&ip).copied(), now);
-                f.insert(ip, n);
+                let n = one_more_failure(f.get(&key).copied(), now);
+                f.insert(key, n);
             }
             tokio::time::sleep(std::time::Duration::from_secs(1)).await; // slows down password guessing
             (
@@ -466,6 +482,13 @@ async fn ui(uri: axum::http::Uri) -> Response {
         [
             (header::CONTENT_TYPE, file.metadata.mimetype().to_string()),
             (header::CACHE_CONTROL, cache.into()),
+            // other sites can't frame Curator (clickjacking) or have a file read as another type
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "frame-ancestors 'none'; object-src 'none'; base-uri 'self'".into(),
+            ),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".into()),
+            (header::REFERRER_POLICY, "same-origin".into()),
         ],
         file.data,
     )
@@ -637,8 +660,12 @@ async fn files(State(a): S, Query(q): Query<FilesQ>) -> R {
             Some(g) => g.1.push(f),
             None => groups.push((id.to_string(), vec![f])),
         };
-        for (pkg, f) in rows.drain(..).filter(|(_, f)| keep(f)) {
+        for (pkg, mut f) in rows.drain(..).filter(|(_, f)| keep(f)) {
             if let Some(x) = owner.get(pkg.as_str()) {
+                // several versions of a package hold the same files: say which one this is
+                if x.packages.len() > 1 {
+                    f["version"] = x.packages.iter().find(|p| p.path == pkg).map(|p| p.version.clone()).into();
+                }
                 push(&x.id, f);
             }
         }
@@ -1193,4 +1220,23 @@ async fn store_recheck_all(State(a): S, Extension(me): Extension<User>) -> R {
 /// Which folders a scan would give the store cover, and which Info images that would delete. Reads only.
 async fn covers_preview(State(a): S) -> R {
     Ok(Json(json!(blocking(move || organize::cover_preview(&db(&a)?)).await?)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_things_are_404() {
+        let status = |e: anyhow::Error| E(e).into_response().status();
+        assert_eq!(
+            status(rusqlite::Error::QueryReturnedNoRows.into()),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            status(std::io::Error::from(std::io::ErrorKind::NotFound).into()),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(status(anyhow::anyhow!("busy")), StatusCode::INTERNAL_SERVER_ERROR);
+    }
 }

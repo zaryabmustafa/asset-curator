@@ -64,10 +64,10 @@
 {:else if data?.runs.length}
   <div class="box">
     {#each data.runs as r (r.run)}
-      <div class="row1" style="padding:0 14px;height:42px;font:inherit;{r.undone ? 'color:var(--dim)' : ''}">
+      <div class="row1 log-row" style="{r.undone ? 'color:var(--dim)' : ''}">
         <button style="display:contents;font:inherit" onclick={() => (open = open === r.run ? null : r.run)}>
-          <span class="mono" style="flex:none;width:180px;white-space:nowrap">{when(r.run)}</span>
-          <span>{trigger[r.trigger] || r.trigger}{r.by ? ' · ' + (r.by === 'auto' ? 'automatic' : r.by) : ''}{r.undone && r.undone_by ? ' · undone by ' + r.undone_by : ''}</span>
+          <span class="mono when">{when(r.run)}</span>
+          <span class="ell why">{trigger[r.trigger] || r.trigger}{r.by ? ' · ' + (r.by === 'auto' ? 'automatic' : r.by) : ''}{r.undone && r.undone_by ? ' · undone by ' + r.undone_by : ''}</span>
           <span class="mono r">{#if r.undone}<s>{r.moves.length}</s> undone{:else}{r.moves.length} moved{/if}</span>
         </button>
         {#if !r.undone && can.admin}<button class="lnk" style="flex:none;margin-left:12px" disabled={busy} onclick={() => act('/api/undo', { run: r.run })}><Icon name="undo" size={14} />Undo</button>{/if}

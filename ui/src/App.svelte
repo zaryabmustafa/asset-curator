@@ -184,7 +184,7 @@
         {scan.started ? 'Started ' + ago(scan.started) : 'Usually a few minutes'}
         {#if scan.by}<span class="by">{startedBy(scan.by)}</span>{/if}
       {:else if scan?.running}
-        {@const [label, unit] = { store: ['Checking Asset Store', ' products · versions, covers'], covers: ['Fetching store covers', ' products'] }[scan.phase] ?? ['Reading packages', eta ? ' · ' + eta : '']}
+        {@const [label, unit] = { store: ['Checking Asset Store', ' products · versions, covers'], covers: ['Fetching store covers', ' covers'] }[scan.phase] ?? ['Reading packages', eta ? ' · ' + eta : '']}
         <em>{label}</em>
         <div class="bar"><b style="width:{scan.total ? (100 * scan.done) / scan.total : 0}%"></b></div>
         <span class="mono">{scan.done.toLocaleString()}</span> of {scan.total.toLocaleString()}{unit}

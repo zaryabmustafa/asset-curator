@@ -45,7 +45,7 @@
 {:else if items?.length}
   <div class="box">
     {#each items as it (it.asset.id)}
-      <div class="row1" style="display:grid;grid-template-columns:84px minmax(0,1fr) 260px 70px;gap:14px;padding:10px 14px;font:inherit">
+      <div class="row1 rv">
         {#if it.asset.thumb}<img src={it.asset.thumb} alt="" style="width:84px;height:56px;object-fit:cover;border:1px solid var(--slice)" loading="lazy" />
         {:else}<div class="nop" style="width:84px;height:56px;background:var(--mag-chk) 0 0/10px 10px"></div>{/if}
         <button style="text-align:left;min-width:0;font:inherit" onclick={() => select(it.asset.id)}>

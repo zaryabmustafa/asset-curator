@@ -8,6 +8,7 @@
   let find = $state('')
   let toast = $state(null) // {text}; a new object re-shows the same message
   let cover = $state(0)
+  let failed = $state('') // a cover that didn't load (replaced since the list loaded): no broken-image icon
   let checking = $state(false)
   let lb // the full-screen image dialog
   const step = (d) => a.images.length > 1 && (cover = (cover + d + a.images.length) % a.images.length)
@@ -54,8 +55,8 @@
   {#if err}
     <div class="insb"><p>{err}</p><button class="btn" onclick={close}>Close</button></div>
   {:else if a}
-    {#if a.images[cover] || a.thumb}
-      <button class="zoom" onclick={() => lb.showModal()} aria-label="View image full screen"><img class="cover" src={a.images[cover] || a.thumb} alt="" /></button>
+    {#if (a.images[cover] || a.thumb) && failed !== (a.images[cover] || a.thumb)}
+      <button class="zoom" onclick={() => lb.showModal()} aria-label="View image full screen"><img class="cover" src={a.images[cover] || a.thumb} alt="" onerror={(e) => (failed = e.currentTarget.getAttribute('src'))} /></button>
       <dialog bind:this={lb} class="lb" aria-label="Images of {a.name}" onkeydown={(e) => (e.key === 'ArrowLeft' ? step(-1) : e.key === 'ArrowRight' && step(1))}
         onclick={(e) => e.target === lb && lb.close()}>
         <img src={a.images[cover] || a.thumb} alt="" />
