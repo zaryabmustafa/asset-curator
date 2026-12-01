@@ -54,7 +54,7 @@
       <h2>{title}{#if sub}<span>&nbsp;/ {sub}</span>{/if}</h2><span class="meta">{meta}</span>
       {#if link}<div class="act"><a class="lnk" href={link[0]}>{link[1]}<Icon name="chev" size={14} /></a></div>{/if}
     </div>
-    <div class="band">{#each list as a (a.id)}<Tile asset={a} picked={a.id === selected} onclick={() => select(a.id)} />{/each}</div>
+    <div class="band" class:all={!lazy}>{#each list as a (a.id)}<Tile asset={a} picked={a.id === selected} onclick={() => select(a.id)} />{/each}</div>
   </section>
 {/snippet}
 
@@ -68,7 +68,7 @@
         {#if can.edit}<button class="btn p" disabled={!ready.length || filing || summary?.job} onclick={fileInbox}><Icon name="check" />File inbox</button>{/if}
       </div>
     </div>
-    <div class="band" style={compact ? null : 'grid-auto-rows:auto;row-gap:12px'}>
+    <div class="band" class:all={!compact}>
       {#each compact ? inbox.slice(0, 12) : inbox as a (a.id)}
         {@const st = states.get(a.id)}
         <Tile asset={a} picked={a.id === selected} dest={st.text} need={st.kind === 'need'} wait={st.kind === 'wait'} onclick={() => select(a.id)} />
