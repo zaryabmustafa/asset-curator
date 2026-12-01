@@ -76,6 +76,9 @@ macOS and building from source.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the project layout, the dev loop and tests.
 
+Report security problems privately: see [SECURITY.md](SECURITY.md). Everyone taking part follows the
+[code of conduct](CODE_OF_CONDUCT.md).
+
 Not affiliated with or endorsed by Unity Technologies. Unity and Asset Store are trademarks of Unity Technologies.
 Logo and brand files are in [assets/brand](assets/brand); see its README for how to use them.
 

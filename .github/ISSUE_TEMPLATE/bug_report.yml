@@ -1,0 +1,65 @@
+name: Bug report
+description: Something in Curator doesn't work, or it moved, renamed or deleted the wrong thing.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If Curator moved or deleted something it shouldn't have, say so in the title and add the `safety` label if you can. Remove asset names, paths and server names you don't want public from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what did you see instead?
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where?
+      options:
+        - Library, search or detail panel
+        - Inbox, drop folder or filing
+        - Needs review
+        - Re-sort, Move log or undo
+        - Store lookups, covers or updates
+        - 3D preview
+        - Sign-in, users or settings
+        - Scanning or indexing
+        - Installing, Docker or starting Curator
+        - Command line
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: What does Curator's output say?
+      description: The container log (`docker logs curator`) or the terminal you ran it in. For moves, the matching lines from `data/moves.log` help.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Curator version
+      description: The release or image tag, or the commit if you run it from source.
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: How you run it
+      placeholder: Docker on Unraid 7, library on a user share / binary on Windows 11, library on a mapped drive
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser (for UI problems)
+      placeholder: Chrome 140 / Firefox 145 / Safari 19
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
