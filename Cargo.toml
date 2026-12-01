@@ -12,7 +12,7 @@ axum = "0.8"
 blake2 = "0.11" # session tokens and cache keys
 clap = { version = "4", features = ["derive", "env"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-image = { version = "0.25", default-features = false, features = ["png", "tga", "tiff", "bmp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga", "tiff", "bmp"] } # jpeg: store covers, grid thumbnails
 percent-encoding = "2" # /lib request paths; already in the tree via tower-http
 psd = "0.3"
 rusqlite = { version = "0.43", features = ["bundled", "fallible_uint"] } # u64/usize columns

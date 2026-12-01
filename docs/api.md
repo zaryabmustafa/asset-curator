@@ -48,6 +48,7 @@ curl -b jar 'http://localhost:8777/api/files?q=explosion%20wav'
 | `GET` | [`/api/extract`](#get-apiextract) | Viewer |
 | `GET` | [`/api/materials`](#get-apimaterials) | Viewer |
 | `GET` | [`/prev/{id}`](#get-previd) | Viewer |
+| `GET` | [`/thumb/{path}`](#get-thumbpath) | Viewer |
 | `GET` | [`/lib/{path}`](#get-libpath) | Viewer |
 | `POST` | [`/api/inbox/apply`](#post-apiinboxapply) | Editor |
 | `POST` | [`/api/file`](#post-apifile) | Editor |
@@ -141,7 +142,7 @@ Every asset, including those in the inbox and `_Needs Review`.
   "size": 512345678,
   "mtime": 1764570000.0,
   "version": "3.2.1",
-  "thumb": "/lib/Tools/Behavior%20AI/Emerald%20AI%203.0/Info.jpg",
+  "thumb": "/thumb/Tools/Behavior%20AI/Emerald%20AI%203.0/Info.jpg?v=1764590400000",
   "latest": {"id": "...", "name": "3.3.0", "date": "...", "newer": true}
 }]
 ```
@@ -149,7 +150,8 @@ Every asset, including those in the inbox and `_Needs Review`.
 - `kind` is `folder` (an asset folder) or `package` (a loose package file).
 - `packages` is sorted newest first by modification time. `store` is the metadata found in the package header,
   passed through as is, or `null`. `error` is set when the package can't be read.
-- `thumb` is the first image in the folder, or a package preview (`/prev/{id}`), or `null`.
+- `thumb` is a small copy of the first image in the folder (`/thumb/{path}`, see below), or a package preview
+  (`/prev/{id}`), or `null`. `images` are the full-size originals.
 - `latest` is the newest version on the Asset Store, or `null` when unknown. `newer` is true when it is newer than
   the newest package here.
 
@@ -281,6 +283,14 @@ use for meshes that match none.
 
 The PNG preview thumbnail of a file inside a package. The id comes from a `preview` URL.
 
+### `GET /thumb/{path}`
+
+A grid-sized copy of an image in the library, by its URL-encoded path: at most 480 px wide (and three times that
+tall), JPEG, or PNG when the image has transparency. It is made on the first request and kept in the data folder's
+`thumbs/`, so the grid doesn't pull 1-2 MB covers off the disk. The `v` in an asset's `thumb` URL changes when the
+image does; responses can be cached for a year. GIF and WebP images, and images Curator can't read, redirect to
+[`/lib/{path}`](#get-libpath). A path that leads out of the library, or isn't an image, is refused.
+
 ### `GET /lib/{path}`
 
 Any file under the library root, by its URL-encoded path. Used for images, downloads and audio. A path that
@@ -366,7 +376,7 @@ What scans would do if `replace_covers` were on, without changing or fetching an
 folder that would get a new cover.
 
 ```json
-[{"id": "33f1439a3ead", "name": "Mega Pack", "path": "3D Models/Props/Mega Pack", "thumb": "/lib/.../Info.png",
+[{"id": "33f1439a3ead", "name": "Mega Pack", "path": "3D Models/Props/Mega Pack", "thumb": "/thumb/.../Info.png?v=…",
   "cover": "https://assetstorev1-prd-cdn.unity3d.com/...jpg", "replaces": ["Info.png", "info_old.jpg"]}]
 ```
 

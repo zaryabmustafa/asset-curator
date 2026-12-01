@@ -320,6 +320,26 @@ fn guid_bytes(hex: &str) -> Vec<u8> {
         .collect()
 }
 
+/// Grid thumbnails are at most this wide: tiles are 150-250 px, so this stays sharp on 2x screens.
+const THUMB_W: u32 = 480;
+
+/// A small copy of a library image for the grid (covers are often 1-2 MB): JPEG, or PNG when it has transparency.
+pub fn thumb(bytes: &[u8]) -> Result<Vec<u8>> {
+    let img = image::load_from_memory(bytes)?;
+    let img = if img.width() > THUMB_W || img.height() > THUMB_W * 3 {
+        img.thumbnail(THUMB_W, THUMB_W * 3)
+    } else {
+        img
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    if img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p[3] < 255) {
+        img.write_to(&mut out, image::ImageFormat::Png)?;
+    } else {
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80).encode_image(&img.to_rgb8())?;
+    }
+    Ok(out.into_inner())
+}
+
 /// A texture in a format browsers can show: PNG/JPEG pass through, TGA/TIFF/BMP/PSD become PNG (max 2048 px).
 pub fn browser_image(bytes: Vec<u8>, name: &str) -> Result<Vec<u8>> {
     let e = ext(name);
@@ -960,8 +980,12 @@ fn rebuild_assets(db: &Connection, found: &[Found]) -> Result<()> {
             .collect();
         packages.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
         let images: Vec<String> = f.images.iter().map(|p| format!("/lib/{}", url_path(p))).collect();
-        let thumb = match images.first() {
-            Some(img) => Some(img.clone()),
+        let thumb = match f.images.first() {
+            // a grid-sized copy; v changes with the file, so browsers can keep each version for good
+            Some(img) => {
+                let v = f.loose.iter().find(|l| &l.path == img).map_or(0, |l| (l.mtime * 1000.0) as u64);
+                Some(format!("/thumb/{}?v={v}", url_path(img)))
+            }
             None => packages.iter().find_map(|p| {
                 t.query_row(
                     "select id from files where pkg=? and preview is not null order by (path like '%.prefab') desc limit 1",
