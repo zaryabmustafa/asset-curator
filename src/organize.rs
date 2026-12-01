@@ -17,10 +17,21 @@ pub static OFFLINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// A job started from the web UI is running: the watcher doesn't file the inbox meanwhile.
 pub static JOB_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub const REVIEW: &str = "_Needs Review";
-const STORE_TOPS: &[&str] = &["2D", "3D", "Add-Ons", "Audio", "Decentralization", "Essentials", "Templates", "Tools", "VFX", REVIEW];
+const STORE_TOPS: &[&str] = &[
+    "2D",
+    "3D",
+    "Add-Ons",
+    "Audio",
+    "Decentralization",
+    "Essentials",
+    "Templates",
+    "Tools",
+    "VFX",
+    REVIEW,
+];
 const WEEK_MS: f64 = 7.0 * 86_400_000.0; // versions change, so store pages are re-read weekly
 const RESCAN_S: u64 = 86_400; // watch re-indexes at least daily
-// ponytail: coarse majority vote on file kinds for unknown items; textures count little since every pack has them
+                              // ponytail: coarse majority vote on file kinds for unknown items; textures count little since every pack has them
 const KIND_CATS: &[(&str, &str, f64)] = &[
     ("audio", "Audio", 1.0),
     ("shader", "VFX/Shaders", 1.0),
@@ -34,20 +45,34 @@ const KIND_CATS: &[(&str, &str, f64)] = &[
 
 /// Folder-name safe on Windows/SMB.
 pub fn safe(name: &str) -> String {
-    let s: String = name.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { ' ' } else { c }).collect();
+    let s: String = name
+        .chars()
+        .map(|c| {
+            if "<>:\"/\\|?*".contains(c) || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     let s = s.trim_end_matches(['.', ' ']);
-    if s.is_empty() { "_".into() } else { s.into() }
+    if s.is_empty() {
+        "_".into()
+    } else {
+        s.into()
+    }
 }
 
 /// Store slug as a display name: "behavior-ai" -> "Behavior Ai".
 pub fn title(slug: &str) -> String {
-    slug.split('-').map(|w| {
-        let mut c = w.chars();
-        c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
-    })
-    .collect::<Vec<_>>()
-    .join(" ")
+    slug.split('-')
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The store's current category for a product, e.g. ["Tools", "Behavior AI"], plus its cover image URL.
@@ -55,9 +80,17 @@ pub fn title(slug: &str) -> String {
 /// of slug -> display name. Cached; one polite request per product. `online` false: the cache only, however old.
 fn store_category(db: &Connection, id: &str, online: bool) -> (Option<Vec<String>>, Option<String>) {
     let cached = db
-        .query_row("select cat,image,case when latest is null then 0 else checked end from store_cats where id=?", [id], |r| {
-            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, f64>(2)?))
-        })
+        .query_row(
+            "select cat,image,case when latest is null then 0 else checked end from store_cats where id=?",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, f64>(2)?,
+                ))
+            },
+        )
         .ok()
         .map(|(c, i, t)| ((c.and_then(|c| serde_json::from_str(&c).ok()), i), t));
     let offline = !online || OFFLINE.load(std::sync::atomic::Ordering::Relaxed);
@@ -69,11 +102,18 @@ fn store_category(db: &Connection, id: &str, online: bool) -> (Option<Vec<String
     if offline {
         return (None, None);
     }
-    let (cat, image, latest) = match ureq::get(&format!("https://assetstore.unity.com/packages/slug/{id}")).set("User-Agent", UA).call() {
+    let (cat, image, latest) = match ureq::get(&format!("https://assetstore.unity.com/packages/slug/{id}"))
+        .set("User-Agent", UA)
+        .call()
+    {
         Ok(r) => {
             let url = r.get_url().to_string();
             let html = r.into_string().unwrap_or_default();
-            (parse_category(&url, &html, id), cover_url(&html), latest_version(&html, id))
+            (
+                parse_category(&url, &html, id),
+                cover_url(&html),
+                latest_version(&html, id),
+            )
         }
         Err(ureq::Error::Status(404, _)) => (None, None, None),
         Err(e) => {
@@ -83,7 +123,13 @@ fn store_category(db: &Connection, id: &str, online: bool) -> (Option<Vec<String
     };
     let _ = db.execute(
         "insert or replace into store_cats(id,cat,image,checked,latest) values(?,?,?,?,?)",
-        params![id, cat.as_ref().map(|c| json!(c).to_string()), image, now_ms() as f64, latest.unwrap_or(json!({})).to_string()],
+        params![
+            id,
+            cat.as_ref().map(|c| json!(c).to_string()),
+            image,
+            now_ms() as f64,
+            latest.unwrap_or(json!({})).to_string()
+        ],
     );
     std::thread::sleep(std::time::Duration::from_secs(1));
     (cat, image)
@@ -99,14 +145,24 @@ pub fn latest_version(html: &str, id: &str) -> Option<Value> {
     }
     let vid = &html[k..k + html[k..].find('"')?];
     let r = html.find(&format!("\"{vid}\":{{\"id\":\"{vid}\""))? + vid.len() + 3;
-    let v: Value = serde_json::Deserializer::from_str(&html[r..]).into_iter().next()?.ok()?;
+    let v: Value = serde_json::Deserializer::from_str(&html[r..])
+        .into_iter()
+        .next()?
+        .ok()?;
     Some(json!({"id": vid, "name": v["name"], "date": v["publishedDate"]}))
 }
 
 /// Every Asset Store product id in the index.
 pub fn store_ids(db: &Connection) -> Result<Vec<String>> {
-    let metas: Vec<String> = db.prepare("select meta from packages where meta is not null")?.query_map([], |r| r.get(0))?.flatten().collect();
-    let mut ids: Vec<String> = metas.iter().filter_map(|m| store_id(&serde_json::from_str(m).ok()?)).collect();
+    let metas: Vec<String> = db
+        .prepare("select meta from packages where meta is not null")?
+        .query_map([], |r| r.get(0))?
+        .flatten()
+        .collect();
+    let mut ids: Vec<String> = metas
+        .iter()
+        .filter_map(|m| store_id(&serde_json::from_str(m).ok()?))
+        .collect();
     ids.sort();
     ids.dedup();
     Ok(ids)
@@ -152,9 +208,23 @@ fn parse_category(url: &str, html: &str, id: &str) -> Option<Vec<String>> {
     let slugs = &parts[1..parts.len() - 1];
     let names: HashMap<String, String> = html
         .find("\"categoryMap\":")
-        .and_then(|i| serde_json::Deserializer::from_str(&html[i + 14..]).into_iter().next()?.ok())
+        .and_then(|i| {
+            serde_json::Deserializer::from_str(&html[i + 14..])
+                .into_iter()
+                .next()?
+                .ok()
+        })
         .unwrap_or_default();
-    Some((0..slugs.len()).map(|n| names.get(&slugs[..=n].join("/")).cloned().unwrap_or_else(|| title(slugs[n]))).collect())
+    Some(
+        (0..slugs.len())
+            .map(|n| {
+                names
+                    .get(&slugs[..=n].join("/"))
+                    .cloned()
+                    .unwrap_or_else(|| title(slugs[n]))
+            })
+            .collect(),
+    )
 }
 
 /// The product's 420x280 "small" key image (~20 KB): its mainImage entry is the one holding the og:image file.
@@ -167,8 +237,15 @@ fn cover_url(html: &str) -> Option<String> {
         let obj = &rest[i + 12..];
         let end = obj.find('}').map_or(obj.len(), |e| e + 1);
         if obj[..end].contains(&key) {
-            if let Some(small) = serde_json::from_str::<Value>(&obj[..end]).ok().and_then(|v| v["small"].as_str().map(String::from)) {
-                return Some(if small.starts_with("//") { format!("https:{small}") } else { small });
+            if let Some(small) = serde_json::from_str::<Value>(&obj[..end])
+                .ok()
+                .and_then(|v| v["small"].as_str().map(String::from))
+            {
+                return Some(if small.starts_with("//") {
+                    format!("https:{small}")
+                } else {
+                    small
+                });
             }
         }
         rest = &obj[end..];
@@ -184,7 +261,11 @@ fn og_image(html: &str) -> Option<String> {
 
 /// The product id in a package's store header; only digits (it goes into store URLs).
 pub fn store_id(m: &Value) -> Option<String> {
-    let v = if m["link"]["id"].is_null() { &m["id"] } else { &m["link"]["id"] };
+    let v = if m["link"]["id"].is_null() {
+        &m["id"]
+    } else {
+        &m["link"]["id"]
+    };
     let s = match v {
         Value::String(s) => s.clone(),
         Value::Number(n) => n.to_string(),
@@ -195,10 +276,18 @@ pub fn store_id(m: &Value) -> Option<String> {
 
 /// Covers only come from Unity's own sites over HTTPS (the URL is read from a store page).
 pub fn cover_url_ok(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else { return false };
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("").to_ascii_lowercase();
-    let plain = !host.is_empty() && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.');
-    plain && ["unity.com", "unity3d.com"].iter().any(|d| host == *d || host.ends_with(&format!(".{d}")))
+    let plain = !host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.');
+    plain
+        && ["unity.com", "unity3d.com"]
+            .iter()
+            .any(|d| host == *d || host.ends_with(&format!(".{d}")))
 }
 
 /// {store id: header meta} for the Asset Store packages among these paths.
@@ -212,12 +301,17 @@ fn package_ids(root: &Path, rels: &[String]) -> BTreeMap<String, Value> {
 
 /// Optional map from existing folders to store categories ($data/folders.json); null = leave alone.
 fn folder_map(data: &Path) -> HashMap<String, Option<String>> {
-    fs::read_to_string(data.join("folders.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    fs::read_to_string(data.join("folders.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
 }
 
 /// Longest matching prefix: None unmapped, Some(None) leave alone, Some(Some(category)).
 fn folder_category(map: &HashMap<String, Option<String>>, parts: &[&str]) -> Option<Option<Vec<String>>> {
-    (1..=parts.len()).rev().find_map(|n| map.get(&parts[..n].join("/")))
+    (1..=parts.len())
+        .rev()
+        .find_map(|n| map.get(&parts[..n].join("/")))
         .map(|v| v.as_ref().map(|c| c.split('/').map(String::from).collect()))
 }
 
@@ -230,7 +324,12 @@ pub fn content_category(root: &Path, db: &Connection, packages: &[String], loose
             .and_then(|mut s| s.query_map([p], |r| r.get(0))?.collect())
             .unwrap_or_default();
         if rows.is_empty() {
-            paths.extend(package_files(&root.join(p), false).unwrap_or_default().into_iter().map(|i| i.path));
+            paths.extend(
+                package_files(&root.join(p), false)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|i| i.path),
+            );
         } else {
             paths.extend(rows);
         }
@@ -261,7 +360,8 @@ pub struct Move {
 fn has_version(stem: &str, v: &str) -> bool {
     let b = stem.as_bytes();
     let edge = |i: Option<&u8>| i.is_none_or(|c| !(c.is_ascii_digit() || *c == b'.'));
-    stem.match_indices(v).any(|(i, _)| edge(i.checked_sub(1).and_then(|j| b.get(j))) && edge(b.get(i + v.len())))
+    stem.match_indices(v)
+        .any(|(i, _)| edge(i.checked_sub(1).and_then(|j| b.get(j))) && edge(b.get(i + v.len())))
 }
 
 /// Filename carrying the version recorded inside the package: its version in the name is replaced, or
@@ -289,24 +389,47 @@ pub struct Note {
 /// Where each asset under `start` belongs. Asset Store packages -> <store category>/<store title>; others ->
 /// mapped old folder or a guess from their contents, keeping their name; anything unclear -> _Needs Review.
 /// `online` false: store categories from the cache only (a preview mustn't wait on the network).
-pub fn plan(root: &Path, data: &Path, db: &Connection, start: &Path, inbox: &str, settle: f64, online: bool) -> (Vec<Move>, Vec<Note>) {
+pub fn plan(
+    root: &Path,
+    data: &Path,
+    db: &Connection,
+    start: &Path,
+    inbox: &str,
+    settle: f64,
+    online: bool,
+) -> (Vec<Move>, Vec<Note>) {
     let fmap = folder_map(data);
     let now = now_ms() as f64 / 1000.0;
     let (mut moves, mut notes) = (Vec::new(), Vec::new());
     for a in classify(root, Some(start), inbox) {
         let newest = a.packages.iter().chain(&a.loose).map(|s| s.mtime).fold(0.0, f64::max);
         if now - newest < settle {
-            notes.push(Note { path: a.path, why: "changed in the last few minutes, maybe still copying".into() });
+            notes.push(Note {
+                path: a.path,
+                why: "changed in the last few minutes, maybe still copying".into(),
+            });
             continue;
         }
         let pkgs: Vec<String> = a.packages.iter().map(|p| p.path.clone()).collect();
         let ids = package_ids(root, &pkgs);
         let looked: BTreeMap<&String, _> = ids.keys().map(|i| (i, store_category(db, i, online))).collect();
-        let version_id = |m: &Value| m["version_id"].as_str().and_then(|s| s.parse().ok()).or(m["version_id"].as_i64()).unwrap_or(0);
+        let version_id = |m: &Value| {
+            m["version_id"]
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .or(m["version_id"].as_i64())
+                .unwrap_or(0)
+        };
         let main = ids.iter().max_by_key(|(_, m)| version_id(m)).map(|(i, _)| i);
-        let store_cat = main.and_then(|m| looked[m].0.clone()).or_else(|| looked.values().find_map(|l| l.0.clone()));
+        let store_cat = main
+            .and_then(|m| looked[m].0.clone())
+            .or_else(|| looked.values().find_map(|l| l.0.clone()));
         let (cat, name) = match store_cat {
-            Some(c) => (c, main.and_then(|m| ids[m]["title"].as_str()).map_or(a.name.clone(), String::from)),
+            Some(c) => (
+                c,
+                main.and_then(|m| ids[m]["title"].as_str())
+                    .map_or(a.name.clone(), String::from),
+            ),
             None => {
                 if a.category.first().is_some_and(|c| STORE_TOPS.contains(&c.as_str())) {
                     continue; // already sorted earlier
@@ -316,19 +439,37 @@ pub fn plan(root: &Path, data: &Path, db: &Connection, start: &Path, inbox: &str
                 if mapped == Some(None) {
                     continue;
                 }
-                let why = if ids.is_empty() { "not on the Asset Store" } else { "store category unknown" };
+                let why = if ids.is_empty() {
+                    "not on the Asset Store"
+                } else {
+                    "store category unknown"
+                };
                 let cat = match mapped.flatten() {
                     Some(c) => {
-                        notes.push(Note { path: a.path.clone(), why: format!("{why}, sorted by its old folder") });
+                        notes.push(Note {
+                            path: a.path.clone(),
+                            why: format!("{why}, sorted by its old folder"),
+                        });
                         c
                     }
-                    None => match content_category(root, db, &pkgs, &a.loose.iter().map(|l| l.path.clone()).collect::<Vec<_>>()) {
+                    None => match content_category(
+                        root,
+                        db,
+                        &pkgs,
+                        &a.loose.iter().map(|l| l.path.clone()).collect::<Vec<_>>(),
+                    ) {
                         Some(c) => {
-                            notes.push(Note { path: a.path.clone(), why: format!("{why}, sorted by contents") });
+                            notes.push(Note {
+                                path: a.path.clone(),
+                                why: format!("{why}, sorted by contents"),
+                            });
                             c
                         }
                         None => {
-                            notes.push(Note { path: a.path.clone(), why: format!("{why}, can't tell what it is") });
+                            notes.push(Note {
+                                path: a.path.clone(),
+                                why: format!("{why}, can't tell what it is"),
+                            });
                             vec![REVIEW.into()]
                         }
                     },
@@ -336,14 +477,26 @@ pub fn plan(root: &Path, data: &Path, db: &Connection, start: &Path, inbox: &str
                 (cat, a.name.clone())
             }
         };
-        let dst = cat.iter().map(|c| safe(c)).chain([safe(&name)]).collect::<Vec<_>>().join("/");
-        let here = if a.kind == "folder" { a.path.as_str() } else { a.path.rsplit_once('/').map_or("", |p| p.0) };
+        let dst = cat
+            .iter()
+            .map(|c| safe(c))
+            .chain([safe(&name)])
+            .collect::<Vec<_>>()
+            .join("/");
+        let here = if a.kind == "folder" {
+            a.path.as_str()
+        } else {
+            a.path.rsplit_once('/').map_or("", |p| p.0)
+        };
         // packages whose filename disagrees with the version recorded inside them get renamed
         let mut fixes: Vec<(String, String)> = Vec::new();
         for p in &pkgs {
             let version = store_meta(&root.join(p)).and_then(|m| m["version"].as_str().map(String::from));
             if let Some(new) = version.and_then(|v| fixed_name(&fname(Path::new(p)), &v)) {
-                notes.push(Note { path: p.clone(), why: format!("renamed to {new} to match the version inside") });
+                notes.push(Note {
+                    path: p.clone(),
+                    why: format!("renamed to {new} to match the version inside"),
+                });
                 fixes.push((p.clone(), new));
             }
         }
@@ -353,7 +506,12 @@ pub fn plan(root: &Path, data: &Path, db: &Connection, start: &Path, inbox: &str
                 rename = Some(new); // renamed as it moves
             } else {
                 let dir = p.rsplit_once('/').map_or(String::new(), |x| x.0.to_string());
-                moves.push(Move { src: p, dst: if dir.is_empty() { new } else { format!("{dir}/{new}") }, kind: "file".into(), ..Default::default() });
+                moves.push(Move {
+                    src: p,
+                    dst: if dir.is_empty() { new } else { format!("{dir}/{new}") },
+                    kind: "file".into(),
+                    ..Default::default()
+                });
             }
         }
         if here == dst {
@@ -364,7 +522,10 @@ pub fn plan(root: &Path, data: &Path, db: &Connection, start: &Path, inbox: &str
             dst,
             kind: a.kind.into(),
             ids: ids.keys().cloned().collect(),
-            publisher: main.and_then(|m| ids[m]["publisher"]["label"].as_str()).unwrap_or("").into(),
+            publisher: main
+                .and_then(|m| ids[m]["publisher"]["label"].as_str())
+                .unwrap_or("")
+                .into(),
             rename,
         });
     }
@@ -372,8 +533,14 @@ pub fn plan(root: &Path, data: &Path, db: &Connection, start: &Path, inbox: &str
 }
 
 fn unique(p: PathBuf) -> PathBuf {
-    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let stem = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = p
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
     let mut out = p.clone();
     let mut n = 2;
     while out.exists() {
@@ -405,19 +572,36 @@ fn mkdirs(d: &Path) -> std::io::Result<()> {
 
 /// Execute a plan. Returns (run id, assets moved). Every rename is appended to moves.log.
 /// `by`: who asked (a user name, "cli", or "auto" for the inbox watcher), recorded with every move.
-pub fn apply(root: &Path, data: &Path, moves: &[Move], keep: &[PathBuf], trigger: &str, by: &str) -> Result<(String, usize)> {
+pub fn apply(
+    root: &Path,
+    data: &Path,
+    moves: &[Move],
+    keep: &[PathBuf],
+    trigger: &str,
+    by: &str,
+) -> Result<(String, usize)> {
     let run = now_ms().to_string();
     fs::create_dir_all(data)?;
-    let mut log = fs::OpenOptions::new().create(true).append(true).open(data.join("moves.log"))?;
+    let mut log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data.join("moves.log"))?;
     let mut done = 0;
     for m in moves {
         let (src, mut dst) = (root.join(&m.src), root.join(&m.dst));
         let r: std::io::Result<()> = (|| {
             // same folder name but a different product there already: disambiguate by publisher
             if dst.is_dir() {
-                let have = package_ids(root, &walk_files(&dst, root).into_iter().map(|s| s.path).collect::<Vec<_>>());
+                let have = package_ids(
+                    root,
+                    &walk_files(&dst, root).into_iter().map(|s| s.path).collect::<Vec<_>>(),
+                );
                 if !have.is_empty() && !m.ids.iter().any(|i| have.contains_key(i)) {
-                    let name = if m.publisher.is_empty() { fname(&dst) } else { format!("{} - {}", fname(&dst), safe(&m.publisher)) };
+                    let name = if m.publisher.is_empty() {
+                        fname(&dst)
+                    } else {
+                        format!("{} - {}", fname(&dst), safe(&m.publisher))
+                    };
                     dst = unique(dst.with_file_name(name));
                 }
             }
@@ -428,12 +612,20 @@ pub fn apply(root: &Path, data: &Path, moves: &[Move], keep: &[PathBuf], trigger
                 return mv(&mut log, &run, trigger, by, root, &src, &dst);
             }
             // merge into the existing folder (another version of the same product)
-            let items: Vec<PathBuf> = if m.kind == "package" { vec![src.clone()] } else { fs::read_dir(&src)?.flatten().map(|e| e.path()).collect() };
+            let items: Vec<PathBuf> = if m.kind == "package" {
+                vec![src.clone()]
+            } else {
+                fs::read_dir(&src)?.flatten().map(|e| e.path()).collect()
+            };
             for it in items {
                 let mut target = dst.join(m.rename.clone().unwrap_or_else(|| fname(&it)));
                 if target.exists() {
                     let same = it.is_file() && target.is_file() && it.metadata()?.len() == target.metadata()?.len();
-                    target = unique(if same { root.join("_Duplicates").join(rel(&it, root)) } else { target });
+                    target = unique(if same {
+                        root.join("_Duplicates").join(rel(&it, root))
+                    } else {
+                        target
+                    });
                 }
                 mv(&mut log, &run, trigger, by, root, &it, &target)?;
             }
@@ -457,10 +649,22 @@ pub fn apply(root: &Path, data: &Path, moves: &[Move], keep: &[PathBuf], trigger
     Ok((run, done))
 }
 
-fn mv(log: &mut fs::File, run: &str, trigger: &str, by: &str, root: &Path, src: &Path, dst: &Path) -> std::io::Result<()> {
+fn mv(
+    log: &mut fs::File,
+    run: &str,
+    trigger: &str,
+    by: &str,
+    root: &Path,
+    src: &Path,
+    dst: &Path,
+) -> std::io::Result<()> {
     mkdirs(dst.parent().unwrap())?;
     fs::rename(src, dst)?;
-    writeln!(log, "{}", json!({"run": run, "trigger": trigger, "by": by, "src": rel(src, root), "dst": rel(dst, root)}))
+    writeln!(
+        log,
+        "{}",
+        json!({"run": run, "trigger": trigger, "by": by, "src": rel(src, root), "dst": rel(dst, root)})
+    )
 }
 
 /// A cover image (max 20 MB), only from Unity's sites and without following redirects elsewhere.
@@ -468,7 +672,13 @@ fn fetch_cover(url: &str) -> Option<Vec<u8>> {
     if !cover_url_ok(url) {
         return None;
     }
-    let r = ureq::AgentBuilder::new().redirects(0).build().get(url).set("User-Agent", UA).call().ok()?;
+    let r = ureq::AgentBuilder::new()
+        .redirects(0)
+        .build()
+        .get(url)
+        .set("User-Agent", UA)
+        .call()
+        .ok()?;
     if r.status() != 200 {
         return None;
     }
@@ -485,14 +695,25 @@ pub fn fetch_covers(root: &Path, db: &Connection, found: &mut [Found]) -> Result
         return Ok(());
     }
     let id_of_pkg = |p: &str| -> Option<String> {
-        let m: String = db.query_row("select meta from packages where path=? and meta is not null", [p], |r| r.get(0)).ok()?;
+        let m: String = db
+            .query_row(
+                "select meta from packages where path=? and meta is not null",
+                [p],
+                |r| r.get(0),
+            )
+            .ok()?;
         store_id(&serde_json::from_str(&m).ok()?)
     };
     let todo: Vec<(usize, String)> = found
         .iter()
         .enumerate()
         .filter(|(_, f)| {
-            let infos: Vec<String> = f.images.iter().map(|p| fname(Path::new(p))).filter(|n| n.to_lowercase().starts_with("info")).collect();
+            let infos: Vec<String> = f
+                .images
+                .iter()
+                .map(|p| fname(Path::new(p)))
+                .filter(|n| n.to_lowercase().starts_with("info"))
+                .collect();
             f.kind == "folder" && infos != ["Info.jpg"]
         })
         .filter_map(|(i, f)| Some((i, f.packages.iter().find_map(|p| id_of_pkg(&p.path))?)))
@@ -504,8 +725,13 @@ pub fn fetch_covers(root: &Path, db: &Connection, found: &mut [Found]) -> Result
     set_state(db, "scan_total", todo.len())?;
     let mut saved = 0;
     for (n, (i, id)) in todo.iter().enumerate() {
-        if let Some(p) = store_category(db, id, true).1.and_then(|url| replace_cover(&url, &root.join(&found[*i].path))) {
-            found[*i].images.retain(|x| !fname(Path::new(x)).to_lowercase().starts_with("info"));
+        if let Some(p) = store_category(db, id, true)
+            .1
+            .and_then(|url| replace_cover(&url, &root.join(&found[*i].path)))
+        {
+            found[*i]
+                .images
+                .retain(|x| !fname(Path::new(x)).to_lowercase().starts_with("info"));
             found[*i].images.insert(0, rel(&p, root));
             saved += 1;
         }
@@ -518,10 +744,20 @@ pub fn fetch_covers(root: &Path, db: &Connection, found: &mut [Found]) -> Result
 /// Save the store cover as Info.jpg and delete the folder's other Info images, only once the download succeeded.
 fn replace_cover(url: &str, dst: &Path) -> Option<PathBuf> {
     let buf = fetch_cover(url)?;
-    let name = if buf.starts_with(&[0xff, 0xd8]) { "Info.jpg" } else { "Info.png" }; // png only when the store page changed
+    let name = if buf.starts_with(&[0xff, 0xd8]) {
+        "Info.jpg"
+    } else {
+        "Info.png"
+    }; // png only when the store page changed
     let tmp = dst.join(".curator-cover.tmp");
     let _ = fs::remove_file(&tmp); // a leftover (or a planted symlink) is replaced, never written through
-    fs::OpenOptions::new().write(true).create_new(true).open(&tmp).ok()?.write_all(&buf).ok()?;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .ok()?
+        .write_all(&buf)
+        .ok()?;
     for e in fs::read_dir(dst).ok()?.flatten() {
         let n = fname(&e.path()).to_lowercase();
         if n.starts_with("info") && IMG_EXT.contains(&ext(&n).as_str()) && e.path().is_file() {
@@ -539,15 +775,31 @@ pub struct Outcome {
     pub done: usize,
 }
 
-pub fn organize(root: &Path, data: &Path, inbox: &str, everything: bool, do_apply: bool, settle: f64, by: &str) -> Result<Outcome> {
+pub fn organize(
+    root: &Path,
+    data: &Path,
+    inbox: &str,
+    everything: bool,
+    do_apply: bool,
+    settle: f64,
+    by: &str,
+) -> Result<Outcome> {
     let inbox_dir = root.join(inbox);
     if do_apply {
         mkdirs(&inbox_dir)?;
     }
     let db = open_db(data)?;
-    let start = if everything { root.to_path_buf() } else { inbox_dir.clone() };
+    let start = if everything {
+        root.to_path_buf()
+    } else {
+        inbox_dir.clone()
+    };
     if !start.exists() {
-        return Ok(Outcome { moves: vec![], notes: vec![], done: 0 });
+        return Ok(Outcome {
+            moves: vec![],
+            notes: vec![],
+            done: 0,
+        });
     }
     let (mut moves, notes) = plan(root, data, &db, &start, inbox, settle, true);
     if by == "auto" {
@@ -555,13 +807,28 @@ pub fn organize(root: &Path, data: &Path, inbox: &str, everything: bool, do_appl
         // ponytail: matched by path, so a later drop with the same name waits for a person too
         let log = read_log(data);
         let undone: Vec<&str> = log.iter().filter_map(|e| e["undo"].as_str()).collect();
-        let back: Vec<&str> = log.iter().filter(|e| e["run"].as_str().is_some_and(|r| undone.contains(&r))).filter_map(|e| e["src"].as_str()).collect();
-        moves.retain(|m| !back.iter().any(|s| *s == m.src || s.strip_prefix(m.src.as_str()).is_some_and(|r| r.starts_with('/'))));
+        let back: Vec<&str> = log
+            .iter()
+            .filter(|e| e["run"].as_str().is_some_and(|r| undone.contains(&r)))
+            .filter_map(|e| e["src"].as_str())
+            .collect();
+        moves.retain(|m| {
+            !back
+                .iter()
+                .any(|s| *s == m.src || s.strip_prefix(m.src.as_str()).is_some_and(|r| r.starts_with('/')))
+        });
     }
     if !do_apply {
         return Ok(Outcome { moves, notes, done: 0 });
     }
-    let (_, done) = apply(root, data, &moves, &[inbox_dir], if everything { "all" } else { "inbox" }, by)?;
+    let (_, done) = apply(
+        root,
+        data,
+        &moves,
+        &[inbox_dir],
+        if everything { "all" } else { "inbox" },
+        by,
+    )?;
     Ok(Outcome { moves, notes, done })
 }
 
@@ -571,7 +838,11 @@ pub fn auto_file(db: &Connection, default: bool) -> bool {
 }
 
 pub fn read_log(data: &Path) -> Vec<Value> {
-    fs::read_to_string(data.join("moves.log")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+    fs::read_to_string(data.join("moves.log"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
 }
 
 /// Reverse a run (default: the last one not yet undone).
@@ -580,22 +851,36 @@ pub fn undo(root: &Path, data: &Path, run: Option<&str>, by: &str) -> Result<()>
     let undone: Vec<&str> = log.iter().filter_map(|e| e["undo"].as_str()).collect();
     let run = match run {
         Some(r) => r.to_string(),
-        None => log.iter().rev().filter_map(|e| e["run"].as_str()).find(|r| !undone.contains(r)).map(String::from)
+        None => log
+            .iter()
+            .rev()
+            .filter_map(|e| e["run"].as_str())
+            .find(|r| !undone.contains(r))
+            .map(String::from)
             .ok_or_else(|| anyhow::anyhow!("nothing to undo"))?,
     };
     let mut n = 0;
     for e in log.iter().rev().filter(|e| e["run"].as_str() == Some(&run)) {
-        let (src, dst) = (root.join(e["src"].as_str().unwrap_or("")), root.join(e["dst"].as_str().unwrap_or("")));
+        let (src, dst) = (
+            root.join(e["src"].as_str().unwrap_or("")),
+            root.join(e["dst"].as_str().unwrap_or("")),
+        );
         if dst.exists() && !src.exists() {
             mkdirs(src.parent().unwrap())?;
             fs::rename(&dst, &src)?;
             prune_empty(root, dst.parent().map(Path::to_path_buf).unwrap_or_default(), &[]);
             n += 1;
         } else {
-            println!("  can't undo {} -> {} (moved again or target exists)", e["dst"], e["src"]);
+            println!(
+                "  can't undo {} -> {} (moved again or target exists)",
+                e["dst"], e["src"]
+            );
         }
     }
-    let mut f = fs::OpenOptions::new().create(true).append(true).open(data.join("moves.log"))?;
+    let mut f = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data.join("moves.log"))?;
     writeln!(f, "{}", json!({"undo": run, "at": now_ms(), "by": by}))?;
     println!("undid run {run}: {n} moves");
     Ok(())
@@ -605,16 +890,26 @@ pub fn undo(root: &Path, data: &Path, run: Option<&str>, by: &str) -> Result<()>
 /// contents change, after moves, and at least daily. So new inbox items show up within a minute either way.
 pub fn watch(root: &Path, data: &Path, workers: usize, inbox: &str, every: u64, settle: f64, file: bool) -> ! {
     // ponytail: walks the inbox each pass; fine for a drop folder, not for a huge one
-    let inbox_now = || walk_files(&root.join(inbox), root).into_iter().map(|s| (s.path, s.size, s.mtime.to_bits())).collect::<Vec<_>>();
+    let inbox_now = || {
+        walk_files(&root.join(inbox), root)
+            .into_iter()
+            .map(|s| (s.path, s.size, s.mtime.to_bits()))
+            .collect::<Vec<_>>()
+    };
     let (mut last_scan, mut seen) = (0u64, None);
     loop {
         // not while a job from the web UI (filing, re-sort, undo) is moving things
-        let file = !JOB_RUNNING.load(std::sync::atomic::Ordering::Relaxed) && connect(data).ok().map_or(file, |db| auto_file(&db, file));
-        let moved = if !file { 0 } else {
-            organize(root, data, inbox, false, true, settle, "auto").map(|o| o.done).unwrap_or_else(|e| {
-                eprintln!("watch: {e}");
-                0
-            })
+        let file = !JOB_RUNNING.load(std::sync::atomic::Ordering::Relaxed)
+            && connect(data).ok().map_or(file, |db| auto_file(&db, file));
+        let moved = if !file {
+            0
+        } else {
+            organize(root, data, inbox, false, true, settle, "auto")
+                .map(|o| o.done)
+                .unwrap_or_else(|e| {
+                    eprintln!("watch: {e}");
+                    0
+                })
         };
         let now_in = inbox_now();
         if moved > 0 || seen.as_ref() != Some(&now_in) || now_ms() - last_scan > RESCAN_S * 1000 {
