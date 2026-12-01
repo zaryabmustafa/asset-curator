@@ -784,3 +784,40 @@ fn inbox_preview_waits_for_the_scan_instead_of_reading_packages() {
         .iter()
         .any(|m| m.src.ends_with("Mine.unitypackage") && !m.dst.starts_with("_Needs Review")));
 }
+
+#[test]
+fn grid_thumbnails_are_small_copies() {
+    let png = |w, h, alpha: u8| {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(w, h, image::Rgba([200, 90, 40, alpha]))
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    };
+    let size = |b: &[u8]| {
+        let i = image::load_from_memory(b).unwrap();
+        (i.width(), i.height())
+    };
+    // a big opaque cover becomes a 480 px wide JPEG
+    let t = core::thumb(&png(1200, 600, 255)).unwrap();
+    assert!(t.starts_with(&[0xFF, 0xD8]), "jpeg");
+    assert_eq!(size(&t), (480, 240));
+    // transparency stays: PNG
+    assert!(core::thumb(&png(1200, 600, 0)).unwrap().starts_with(b"\x89PNG"));
+    // small images keep their size; a tall one is capped at three times the width
+    assert_eq!(size(&core::thumb(&png(300, 200, 255)).unwrap()), (300, 200));
+    assert_eq!(size(&core::thumb(&png(500, 3000, 255)).unwrap()), (240, 1440));
+    assert!(core::thumb(b"not an image").is_err());
+
+    // the grid asks for the thumbnail, versioned by the image's time; the inspector keeps the full image
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    fs::create_dir_all(root.join("GUI/Some HUD")).unwrap();
+    fs::write(root.join("GUI/Some HUD/Info 1.png"), png(1200, 600, 255)).unwrap();
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    let a = &core::load_assets(&core::open_db(&data).unwrap()).unwrap()[0];
+    let thumb = a.thumb.as_deref().unwrap();
+    assert!(thumb.starts_with("/thumb/GUI/Some%20HUD/Info%201.png?v="), "{thumb}");
+    assert!(thumb.split("?v=").nth(1).unwrap().parse::<u64>().unwrap() > 0);
+    assert_eq!(a.images, ["/lib/GUI/Some%20HUD/Info%201.png"]);
+}

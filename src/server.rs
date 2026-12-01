@@ -129,6 +129,7 @@ pub fn run(cfg: Config, host: &str, port: u16) -> Result<()> {
         .route("/api/duplicates", get(duplicates))
         .route("/api/log", get(log))
         .route("/prev/{id}", get(preview))
+        .route("/thumb/{*path}", get(thumb))
         .route("/api/extract", get(extract_file))
         .route("/api/materials", get(materials))
         .route_layer(middleware::from_fn_with_state(app.clone(), need_viewer));
@@ -887,6 +888,46 @@ async fn preview(State(a): S, P(id): P<i64>) -> Result<Response, E> {
         png,
     )
         .into_response())
+}
+
+/// A grid-sized copy of a library image, made on first request and kept in data/thumbs (keyed by path, size and
+/// time, so a changed image gets a new one). GIF, WebP and images it can't read are served as they are from /lib.
+// ponytail: old copies stay in data/thumbs after an image changes; a cleanup pass if that folder ever matters
+async fn thumb(State(a): S, P(rel): P<String>) -> Result<Response, E> {
+    let r = rel.clone();
+    let small = blocking(move || {
+        let full = under(&a.cfg.root, &r).ok_or_else(|| anyhow::anyhow!("no such item: {r}"))?;
+        let m = std::fs::metadata(&full)?;
+        let e = ext(&r);
+        anyhow::ensure!(m.is_file() && IMG_EXT.contains(&e.as_str()), "not an image: {r}");
+        if !matches!(e.as_str(), "png" | "jpg" | "jpeg") {
+            return Ok(None);
+        }
+        let key = digest(&format!("{r}|{}|{:?}", m.len(), m.modified()?));
+        Ok(cached(&a.cfg.data.join("thumbs").join(key), || {
+            core::thumb(&std::fs::read(&full)?)
+        })
+        .ok())
+    })
+    .await?;
+    Ok(match small {
+        Some(b) => (
+            [
+                (
+                    header::CONTENT_TYPE,
+                    if b.starts_with(b"\x89PNG") {
+                        "image/png"
+                    } else {
+                        "image/jpeg"
+                    },
+                ),
+                (header::CACHE_CONTROL, "private, max-age=31536000, immutable"),
+            ],
+            b,
+        )
+            .into_response(),
+        None => axum::response::Redirect::temporary(&format!("/lib/{}", url_path(&rel))).into_response(),
+    })
 }
 
 // ------------------------------------------------------------------ writes

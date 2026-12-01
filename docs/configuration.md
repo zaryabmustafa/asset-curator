@@ -109,10 +109,12 @@ presses **Scan now**.
 | `plan.json` | A whole-library re-sort preview waiting to be applied or discarded. Removed when applied |
 | `folders.json` | Optional map from your old folder names to categories. Edit it in **Settings › Folder map** or by hand; see [Organizing](organizing.md#items-not-on-the-store) |
 | `extract/` | Cache of files pulled out of packages for the 3D viewer, converted textures and material lookups. Never cleaned up by Curator |
+| `thumbs/` | Small copies of cover images for the library grid, made the first time a tile is shown. Never cleaned up by Curator |
 
 What you can delete, with Curator stopped:
 
 - **`extract/`**: safe. It refills as people open 3D previews.
+- **`thumbs/`**: safe. It refills as people browse the library; the first scroll is slower until it does.
 - **`plan.json`**: safe. It is the same as pressing **Discard** on the re-sort preview.
 - **`curator.db`** (with its `-wal` and `-shm` files): rebuilds on the next scan, but you lose more than the index.
   User accounts you created and sessions are gone (the environment admin is recreated on start), and every Asset

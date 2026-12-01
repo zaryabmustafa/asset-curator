@@ -62,18 +62,25 @@
   const setQuery = (v) => nav(scope === 'files' ? '/files' : ['library', 'c', 'inbox', 'updates'].includes(view) ? route.path : '/', { q: v, a: selected }, true)
 
   let lastKey = ''
+  let bumped = 0
   async function refresh() {
     if (!me) return
     try {
       summary = await get('/api/summary')
       error = ''
       lastOk = Date.now()
-      // reload assets when a scan or job finishes, the asset count changes, or every 50 packages indexed
-      const key = `${summary.scan.last}|${summary.job}|${summary.counts.assets}|${Math.floor(summary.scan.done / 50)}`
+      // reload assets when a scan or job finishes or the asset count changes. While packages are being read the
+      // asset list stays as it is (the scan rewrites it at the end), so views that follow the reading (inbox plan,
+      // Needs review) reload every 30 s instead of the whole library every few packages.
+      const key = `${summary.scan.last}|${summary.job}|${summary.counts.assets}`
       if (key !== lastKey) {
         if (lastKey) version++
         lastKey = key
+        bumped = Date.now()
         assets = await get('/api/assets')
+      } else if (summary.scan.running && summary.scan.done && Date.now() - bumped > 30e3) {
+        version++
+        bumped = Date.now()
       }
     } catch (e) {
       if (e.status !== 401) error = e.message || 'no response'
