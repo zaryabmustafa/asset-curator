@@ -865,6 +865,14 @@ pub fn scan(root: &Path, data: &Path, workers: usize, inbox: &str, by: &str) -> 
     Ok(())
 }
 
+/// Seconds since 1970 at full clock precision, comparable with file times (now_ms rounds down, so a file
+/// written this millisecond would look newer than "now").
+pub fn now_secs() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(UNIX_EPOCH)

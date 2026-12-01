@@ -399,7 +399,7 @@ pub fn plan(
     online: bool,
 ) -> (Vec<Move>, Vec<Note>) {
     let fmap = folder_map(data);
-    let now = now_ms() as f64 / 1000.0;
+    let now = now_secs();
     let (mut moves, mut notes) = (Vec::new(), Vec::new());
     for a in classify(root, Some(start), inbox) {
         let newest = a.packages.iter().chain(&a.loose).map(|s| s.mtime).fold(0.0, f64::max);
@@ -633,7 +633,7 @@ pub fn copy_then_remove(src: &Path, dst: &Path) -> std::io::Result<()> {
 /// they are previewed and filed like anything else. Like copying a file into the inbox by hand, this isn't a
 /// logged move. Returns how many items came in.
 pub fn intake(drop: &Path, inbox_dir: &Path, settle: f64) -> usize {
-    let now = now_ms() as f64 / 1000.0;
+    let now = now_secs();
     let mut n = 0;
     for e in fs::read_dir(drop).into_iter().flatten().flatten() {
         let (p, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
