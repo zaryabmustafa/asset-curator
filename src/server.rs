@@ -135,10 +135,12 @@ pub fn run(cfg: Config, host: &str, port: u16) -> Result<()> {
         .merge(viewer)
         .merge(editor)
         .merge(admin)
-        .merge(lib_files)
         .fallback(ui)
-        .layer(middleware::from_fn_with_state(app.clone(), request_guard))
         .layer(CompressionLayer::new())
+        // library files go out as they are: packages are already compressed, and a plain file keeps its size and
+        // byte ranges (download progress, resume)
+        .merge(lib_files)
+        .layer(middleware::from_fn_with_state(app.clone(), request_guard))
         .with_state(app);
     tokio::runtime::Runtime::new()?.block_on(async {
         let l = tokio::net::TcpListener::bind((host, port)).await?;
@@ -722,7 +724,7 @@ async fn review(State(a): S) -> R {
                     .find(|e| e["dst"].as_str().is_some_and(|d| d == x.path || in_dir(d, &x.path)))
                     .and_then(|e| e["src"].as_str())
                     .map(String::from);
-                let suggest = store_cat.or_else(|| organize::content_category(&a.cfg.root, &db, &pk, &loose));
+                let suggest = store_cat.or_else(|| organize::content_category(&a.cfg.root, &db, &pk, &loose, false));
                 json!({"asset": x, "why": why, "from": from, "suggest": suggest})
             })
             .collect();

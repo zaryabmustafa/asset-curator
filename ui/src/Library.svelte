@@ -23,14 +23,24 @@
     .sort((x, y) => x[0].localeCompare(y[0])).map(([k, list]) => ({ key: k, list: sortAssets(list, sort), size: list.reduce((s, a) => s + a.size, 0) })))
 
   // inbox plan: where each waiting item will go
-  let plan = $state({ moves: [], notes: [] })
+  let plan = $state(null) // null until the server has worked it out
   let filing = $state(false)
   $effect(() => {
     version
     if (inbox.length) get('/api/inbox').then((p) => (plan = p)).catch(() => {})
   })
-  const destOf = (a) => plan.moves.find((m) => m.src === a.path)?.dst.split('/').slice(0, -1).join(' / ')
-  const ready = $derived(inbox.filter((a) => { const d = destOf(a); return d && !d.startsWith('_Needs Review') }))
+  /** Each inbox item: ready (has a destination), wait (the scan or the copy isn't done) or need (a person decides). */
+  const WAIT = ['not looked up yet', 'not read yet', 'changed in the last few minutes']
+  function stateOf(a) {
+    if (!plan) return { kind: 'wait', text: 'Working out where it goes…' }
+    const d = plan.moves.find((m) => m.src === a.path)?.dst.split('/').slice(0, -1).join(' / ')
+    if (d && !d.startsWith('_Needs Review')) return { kind: 'ready', text: d }
+    const why = plan.notes.find((n) => n.path === a.path)?.why || "Curator can't tell where it goes"
+    return { kind: WAIT.some((w) => why.includes(w)) ? 'wait' : 'need', text: why }
+  }
+  const states = $derived(new Map(inbox.map((a) => [a.id, stateOf(a)])))
+  const count = (k) => inbox.filter((a) => states.get(a.id).kind === k).length
+  const ready = $derived(inbox.filter((a) => states.get(a.id).kind === 'ready'))
 
   async function fileInbox() {
     filing = true
@@ -48,17 +58,20 @@
   </section>
 {/snippet}
 
-{#snippet inboxStrip()}
+{#snippet inboxStrip(compact)}
   <section class="strip" id="inbox" style="content-visibility:visible">
     <div class="sh">
-      <h2>Inbox</h2><span class="meta">{inbox.length} waiting · {ready.length} ready to file · {inbox.length - ready.length} need you</span>
-      {#if can.edit}<div class="act"><button class="btn p" disabled={!inbox.length || filing || summary?.job} onclick={fileInbox}><Icon name="check" />File inbox</button></div>{/if}
+      <h2>Inbox</h2>
+      <span class="meta">{inbox.length.toLocaleString()} items · {#if plan}{ready.length} ready to file · {count('need')} need you{#if count('wait')} · {count('wait')} waiting for the scan{/if}{:else}working out where they go…{/if}</span>
+      <div class="act">
+        {#if compact && inbox.length > 6}<a class="lnk" href="#/inbox">See all {inbox.length.toLocaleString()}<Icon name="chev" size={14} /></a>{/if}
+        {#if can.edit}<button class="btn p" disabled={!ready.length || filing || summary?.job} onclick={fileInbox}><Icon name="check" />File inbox</button>{/if}
+      </div>
     </div>
-    <div class="band" style="grid-auto-rows:auto;row-gap:12px">
-      {#each inbox as a (a.id)}
-        {@const d = destOf(a)}
-        {@const need = !d || d.startsWith('_Needs Review')}
-        <Tile asset={a} picked={a.id === selected} dest={need ? plan.notes.find((n) => n.path === a.path)?.why || 'Working out where it goes…' : d} {need} onclick={() => select(a.id)} />
+    <div class="band" style={compact ? null : 'grid-auto-rows:auto;row-gap:12px'}>
+      {#each compact ? inbox.slice(0, 12) : inbox as a (a.id)}
+        {@const st = states.get(a.id)}
+        <Tile asset={a} picked={a.id === selected} dest={st.text} need={st.kind === 'need'} wait={st.kind === 'wait'} onclick={() => select(a.id)} />
       {/each}
     </div>
   </section>
@@ -118,7 +131,7 @@
   {/if}
 {:else if route.path === '/inbox'}
   {#if inbox.length}
-    {@render inboxStrip()}
+    {@render inboxStrip(false)}
   {:else}
     <EmptyState title="Inbox is empty">
       <p>The inbox is a drop folder: <b class="mono">{fullPath(summary.root, inboxName)}</b>. Copy new packages, zips or asset folders into it.</p>
@@ -133,7 +146,7 @@
       <span><b>Inbox is empty.</b> Drop packages into <span class="mono">{fullPath(summary.root, inboxName)}</span> and Curator files them by Asset Store category.</span>
     </div>
   {:else}
-    {@render inboxStrip()}
+    {@render inboxStrip(true)}
   {/if}
   {#each strips as s (s.key)}
     {@const [top, sub] = s.key.split('/')}

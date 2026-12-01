@@ -1,6 +1,6 @@
 [package]
 name = "curator"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Self-hosted library manager for Unity assets: browse, search inside packages, auto-sort by Asset Store category"
 license = "MIT"

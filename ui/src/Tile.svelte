@@ -1,7 +1,7 @@
 <script>
   import Icon from './Icon.svelte'
   import { size } from './lib.js'
-  let { asset, picked = false, dest = '', need = false, onclick } = $props()
+  let { asset, picked = false, dest = '', need = false, wait = false, onclick } = $props()
   const indexing = $derived(asset.packages.some((p) => !p.nfiles && !p.error && p.path.endsWith('.unitypackage')))
   const broken = $derived(asset.packages.some((p) => p.error))
 </script>
@@ -13,8 +13,8 @@
     <div class="nop">{need ? '' : 'no preview'}</div>
   {/if}
   {#if dest}
-    <span class="dest">{dest}</span>
-    <span class="flag"><Icon name={need ? 'bang' : 'check'} size={13} /></span>
+    <span class="dest" class:wait>{dest}</span>
+    {#if !wait}<span class="flag"><Icon name={need ? 'bang' : 'check'} size={13} /></span>{/if}
   {/if}
   <div class="cap">
     <b>{asset.name}</b>
