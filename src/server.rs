@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tower_http::compression::CompressionLayer;
 use tower_http::services::ServeDir;
 
@@ -44,6 +45,8 @@ struct App {
     /// failed sign-ins per client: (count, first failure ms)
     // ponytail: by connecting IP; behind a reverse proxy every client shares the proxy's IP (and its lockout)
     fails: Mutex<HashMap<IpAddr, (u32, u64)>>,
+    /// the last inbox preview and when it was finished: one walk of the inbox at a time
+    inbox_plan: Mutex<Option<(Instant, Value)>>,
 }
 type S = State<Arc<App>>;
 
@@ -86,6 +89,7 @@ pub fn run(cfg: Config, host: &str, port: u16) -> Result<()> {
         job: Mutex::new(None),
         argon: tokio::sync::Semaphore::new(4),
         fails: Mutex::default(),
+        inbox_plan: Mutex::default(),
     });
     let admin = Router::new()
         .route("/api/plan", post(plan_start).delete(plan_discard))
@@ -655,7 +659,14 @@ async fn files(State(a): S, Query(q): Query<FilesQ>) -> R {
 }
 
 async fn inbox(State(a): S) -> R {
+    let asked = Instant::now();
     let v = blocking(move || {
+        // Walking a big inbox on a busy disk takes minutes. Requests that arrive meanwhile wait for that walk and
+        // share its answer instead of starting walks of their own, which pile up and slow everything down.
+        let mut last = a.inbox_plan.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, v)) = last.as_ref().filter(|(done, _)| *done >= asked) {
+            return Ok(v.clone());
+        }
         let db = db(&a)?;
         let start = a.cfg.root.join(&a.cfg.inbox);
         if !start.exists() {
@@ -663,7 +674,9 @@ async fn inbox(State(a): S) -> R {
         }
         // a preview: cached store answers only, the lookups happen when it is filed
         let (moves, notes) = organize::plan(&a.cfg.root, &a.cfg.data, &db, &start, &a.cfg.inbox, a.cfg.settle, false);
-        Ok(json!({"moves": moves, "notes": notes}))
+        let v = json!({"moves": moves, "notes": notes});
+        *last = Some((Instant::now(), v.clone()));
+        Ok(v)
     })
     .await?;
     Ok(Json(v))
