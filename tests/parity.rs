@@ -748,3 +748,39 @@ fn cover_preview_shows_file_names() {
 
 // Not tested: fetch_covers stopping when the setting is turned off mid-run. It needs the Asset Store (network)
 // and a second thread turning the setting off between two downloads.
+
+#[test]
+fn inbox_preview_waits_for_the_scan_instead_of_reading_packages() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    fs::create_dir_all(root.join("_Unsorted")).unwrap();
+    fake_unitypackage(
+        &root.join("_Unsorted/Store Pack.unitypackage"),
+        serde_json::json!({"link": {"id": "777"}, "title": "Store Pack", "version": "1.0"}),
+    );
+    fake_unitypackage(&root.join("_Unsorted/Mine.unitypackage"), serde_json::json!({}));
+    let db = core::open_db(&data).unwrap();
+    // not scanned, store never asked: the preview neither goes online nor decompresses packages
+    let (moves, notes) = organize::plan(&root, &data, &db, &root.join("_Unsorted"), "_Unsorted", 0.0, false);
+    assert!(moves.is_empty());
+    let why = |p: &str| {
+        notes
+            .iter()
+            .find(|n| n.path.ends_with(p))
+            .map(|n| n.why.clone())
+            .unwrap_or_default()
+    };
+    assert!(why("Store Pack.unitypackage").contains("not looked up yet"));
+    assert!(why("Mine.unitypackage").contains("not read yet"));
+    // once scanned, the non-store package is placed by its contents
+    db.execute(
+        "insert into store_cats(id,cat,image,checked,latest) values('777',null,null,1e15,'{}')",
+        [],
+    )
+    .unwrap();
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    let (moves, _) = organize::plan(&root, &data, &db, &root.join("_Unsorted"), "_Unsorted", 0.0, false);
+    assert!(moves
+        .iter()
+        .any(|m| m.src.ends_with("Mine.unitypackage") && !m.dst.starts_with("_Needs Review")));
+}

@@ -319,14 +319,21 @@ fn folder_category(map: &HashMap<String, Option<String>>, parts: &[&str]) -> Opt
 }
 
 /// Guess from the file types inside: index first, else read the package/zip listing.
-pub fn content_category(root: &Path, db: &Connection, packages: &[String], loose: &[String]) -> Option<Vec<String>> {
+/// `read`: also read packages the index doesn't have yet (slow: decompresses them). Previews pass false.
+pub fn content_category(
+    root: &Path,
+    db: &Connection,
+    packages: &[String],
+    loose: &[String],
+    read: bool,
+) -> Option<Vec<String>> {
     let mut paths: Vec<String> = loose.to_vec();
     for p in packages {
         let rows: Vec<String> = db
             .prepare("select path from files where pkg=?")
             .and_then(|mut s| s.query_map([p], |r| r.get(0))?.collect())
             .unwrap_or_default();
-        if rows.is_empty() {
+        if rows.is_empty() && read {
             paths.extend(
                 package_files(&root.join(p), false)
                     .unwrap_or_default()
@@ -442,6 +449,29 @@ pub fn plan(
                 if mapped == Some(None) {
                     continue;
                 }
+                // a preview doesn't go online or decompress packages: it says what it's waiting for instead
+                let asked = |i: &String| {
+                    db.query_row("select 1 from store_cats where id=?", [i], |_| Ok(()))
+                        .is_ok()
+                };
+                if !online && !ids.is_empty() && !ids.keys().any(asked) {
+                    notes.push(Note {
+                        path: a.path.clone(),
+                        why: "Asset Store not looked up yet; the scan does it".into(),
+                    });
+                    continue;
+                }
+                let indexed = |p: &String| {
+                    db.query_row("select 1 from packages where path=?", [p], |_| Ok(()))
+                        .is_ok()
+                };
+                if !online && !pkgs.iter().all(indexed) {
+                    notes.push(Note {
+                        path: a.path.clone(),
+                        why: "not read yet; the scan is getting to it".into(),
+                    });
+                    continue;
+                }
                 let why = if ids.is_empty() {
                     "not on the Asset Store"
                 } else {
@@ -460,6 +490,7 @@ pub fn plan(
                         db,
                         &pkgs,
                         &a.loose.iter().map(|l| l.path.clone()).collect::<Vec<_>>(),
+                        online,
                     ) {
                         Some(c) => {
                             notes.push(Note {

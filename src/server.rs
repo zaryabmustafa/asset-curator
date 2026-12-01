@@ -722,7 +722,7 @@ async fn review(State(a): S) -> R {
                     .find(|e| e["dst"].as_str().is_some_and(|d| d == x.path || in_dir(d, &x.path)))
                     .and_then(|e| e["src"].as_str())
                     .map(String::from);
-                let suggest = store_cat.or_else(|| organize::content_category(&a.cfg.root, &db, &pk, &loose));
+                let suggest = store_cat.or_else(|| organize::content_category(&a.cfg.root, &db, &pk, &loose, false));
                 json!({"asset": x, "why": why, "from": from, "suggest": suggest})
             })
             .collect();

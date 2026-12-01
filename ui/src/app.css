@@ -115,6 +115,7 @@ select.sel { height: 38px; padding: 0 10px; background: var(--field); border: 1p
 .flag { position: absolute; right: 0; top: 0; width: 22px; height: 22px; display: grid; place-items: center; color: #fff; background: var(--vio); }
 .t.need { border-color: var(--mag); }
 .t.need .nop, .t.need .img { background: var(--mag-chk) 0 0 / 12px 12px; }
+.dest.wait { right: 0; background: #141518b3; color: #d6d5cf; font-style: italic; }
 .t.need .dest, .t.need .flag { background: #b8009a; }
 .t.pick { border-color: var(--vio); outline: 1px solid var(--vio); z-index: 1; }
 .hd { position: absolute; width: 7px; height: 7px; background: var(--paper); border: 1.5px solid var(--vio); }
