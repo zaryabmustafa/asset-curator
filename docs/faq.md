@@ -16,6 +16,7 @@ Answers to common questions and fixes for common problems.
 - [How do I reindex from scratch?](#how-do-i-reindex-from-scratch)
 - [I forgot the admin password](#i-forgot-the-admin-password)
 - [How do I change the admin name?](#how-do-i-change-the-admin-name)
+- [My library already has an Unsorted folder](#my-library-already-has-an-unsorted-folder)
 
 ## The first scan is very slow
 
@@ -171,3 +172,10 @@ To change the sign-in name, set `CURATOR_ADMIN_USER` and restart. The environmen
 account, so Curator replaces the old one: it is deleted and signed out, and the new name signs in with
 `CURATOR_ADMIN_PASSWORD`. Accounts you added under **Users** are not affected. If the new name matches one of
 those, that account becomes the environment admin.
+
+## My library already has an Unsorted folder
+
+Curator's inbox is `_Unsorted` by default, so an existing `Unsorted` folder counts as an ordinary folder: a re-sort
+files its contents, and a separate `_Unsorted` appears as the inbox. To use your folder as the inbox, set
+`CURATOR_INBOX: "Unsorted"` (or `--inbox Unsorted`) and restart. To drop new packages on a different share
+instead, see the drop folder in [Organizing](organizing.md#the-inbox).

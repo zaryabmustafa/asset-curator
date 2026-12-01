@@ -6,10 +6,12 @@ use anyhow::Result;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 const UA: &str = "Mozilla/5.0 (asset-curator)";
 /// --offline: never contact the Asset Store; only cached lookups are used.
@@ -399,7 +401,7 @@ pub fn plan(
     online: bool,
 ) -> (Vec<Move>, Vec<Note>) {
     let fmap = folder_map(data);
-    let now = now_ms() as f64 / 1000.0;
+    let now = now_secs();
     let (mut moves, mut notes) = (Vec::new(), Vec::new());
     for a in classify(root, Some(start), inbox) {
         let newest = a.packages.iter().chain(&a.loose).map(|s| s.mtime).fold(0.0, f64::max);
@@ -532,15 +534,21 @@ pub fn plan(
     (moves, notes)
 }
 
-fn unique(p: PathBuf) -> PathBuf {
-    let stem = p
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let ext = p
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
+/// `p`, or the first free "name (2)", "name (3)", ... beside it. Files keep their extension ("a (2).png"); folders
+/// get the number after their whole name ("Pack v1.2 (2)").
+pub fn unique(p: PathBuf, dir: bool) -> PathBuf {
+    let (stem, ext) = if dir {
+        (fname(&p), String::new())
+    } else {
+        (
+            p.file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            p.extension()
+                .map(|e| format!(".{}", e.to_string_lossy()))
+                .unwrap_or_default(),
+        )
+    };
     let mut out = p.clone();
     let mut n = 2;
     while out.exists() {
@@ -550,14 +558,313 @@ fn unique(p: PathBuf) -> PathBuf {
     out
 }
 
-/// Remove now-empty folders upward, never the root or a kept folder (the inbox).
-fn prune_empty(root: &Path, mut d: PathBuf, keep: &[PathBuf]) {
+/// Files the OS leaves behind in folders: a folder holding only these counts as empty, and drop folders skip them.
+const JUNK: [&str; 3] = ["thumbs.db", "desktop.ini", ".ds_store"];
+
+fn is_junk(name: &str) -> bool {
+    JUNK.contains(&name.to_lowercase().as_str())
+}
+
+/// A folder holding nothing, or only OS junk files.
+fn only_junk(d: &Path) -> bool {
+    fs::read_dir(d).is_ok_and(|r| {
+        r.flatten()
+            .all(|e| e.file_type().is_ok_and(|t| t.is_file()) && is_junk(&e.file_name().to_string_lossy()))
+    })
+}
+
+/// Delete the OS junk files in a folder and nothing else (something that arrived since only_junk looked stays).
+pub fn remove_junk(d: &Path) {
+    for e in fs::read_dir(d).into_iter().flatten().flatten() {
+        if e.file_type().is_ok_and(|t| t.is_file()) && is_junk(&e.file_name().to_string_lossy()) {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+/// Remove now-empty folders upward (deleting OS junk files in them first), never the root or a kept folder.
+pub fn prune_empty(root: &Path, mut d: PathBuf, keep: &[PathBuf]) {
     while d != root && d.starts_with(root) && !keep.contains(&d) {
-        if fs::read_dir(&d).map(|mut r| r.next().is_some()).unwrap_or(true) || fs::remove_dir(&d).is_err() {
+        if !only_junk(&d) {
+            return;
+        }
+        remove_junk(&d);
+        if fs::remove_dir(&d).is_err() {
             return;
         }
         d = d.parent().map(Path::to_path_buf).unwrap_or_default();
     }
+}
+
+/// Move a file or folder: a rename, or across mounts (a separate drop folder, another share) copy_then_remove.
+/// Ok(false): it arrived complete, but some source files couldn't be deleted and are still there.
+pub fn move_path(src: &Path, dst: &Path) -> io::Result<bool> {
+    match fs::rename(src, dst) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => copy_then_remove(src, dst),
+        Err(e) => Err(e),
+    }
+}
+
+/// An item's files (path inside it, size, modification time) and folders, sorted; "" is the item itself.
+type Manifest = (Vec<(PathBuf, u64, SystemTime)>, Vec<PathBuf>);
+
+fn at(item: &Path, r: &Path) -> PathBuf {
+    if r.as_os_str().is_empty() {
+        item.to_path_buf() // join("") would add a trailing separator
+    } else {
+        item.join(r)
+    }
+}
+
+fn manifest(src: &Path) -> io::Result<Manifest> {
+    let (mut files, mut dirs, mut stack) = (Vec::new(), Vec::new(), vec![PathBuf::new()]);
+    while let Some(r) = stack.pop() {
+        let p = at(src, &r);
+        let m = fs::symlink_metadata(&p)?;
+        if m.is_dir() {
+            for e in fs::read_dir(&p)? {
+                stack.push(r.join(e?.file_name()));
+            }
+            dirs.push(r);
+        } else if m.is_file() {
+            files.push((r, m.len(), m.modified()?));
+        } else {
+            return Err(io::Error::other(format!(
+                "won't move a symlink or special file: {}",
+                p.display()
+            )));
+        }
+    }
+    files.sort();
+    dirs.sort(); // parents before their subfolders
+    Ok((files, dirs))
+}
+
+fn new_file(p: &Path) -> io::Result<fs::File> {
+    // never overwrites (a.png and A.png on SMB/NTFS fail here instead of losing one); default permissions,
+    // so a read-only source doesn't give a read-only copy
+    fs::OpenOptions::new().write(true).create_new(true).open(p)
+}
+
+fn copy_file(from: &Path, mut to: fs::File, len: u64, t: SystemTime) -> io::Result<()> {
+    let n = io::copy(&mut fs::File::open(from)?, &mut to)?;
+    if n != len {
+        return Err(io::Error::other(format!(
+            "incomplete copy of {} ({n} of {len} bytes)",
+            from.display()
+        )));
+    }
+    to.set_modified(t)?; // settle checks and move detection rely on it
+    to.sync_all()
+}
+
+/// remove_file; on Windows a read-only file gets its flag cleared and one more try.
+fn remove_source_file(p: &Path) -> io::Result<()> {
+    match fs::remove_file(p) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()), // already gone: the copy has it
+        #[cfg(windows)]
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            let mut perm = fs::metadata(p)?.permissions();
+            if !perm.readonly() {
+                return Err(e);
+            }
+            #[allow(clippy::permissions_set_readonly_false)] // Windows: only clears the read-only attribute
+            perm.set_readonly(false);
+            fs::set_permissions(p, perm)?;
+            fs::remove_file(p)
+        }
+        r => r,
+    }
+}
+
+/// A move across mounts, in steps that can't lose data:
+/// 1. copy into a hidden `.curator-incoming-<name>` beside dst (on dst's mount; scans skip it), never overwriting
+///    anything, checking every file's length and keeping modification times;
+/// 2. read the source again: if any file was added, changed or removed meanwhile, drop the copy, keep the source
+///    and fail ("changed while copying; will retry");
+/// 3. delete exactly the files that were copied, then their folders deepest first (only while empty);
+/// 4. rename the copy to dst.
+///
+/// On a copy error only the temporary copy this call made is removed. If the first source file can't be deleted,
+/// the copy is dropped and the source kept (an error). If a later one can't, the complete copy still goes to dst,
+/// the rest stays in the source, and the result is Ok(false).
+pub fn copy_then_remove(src: &Path, dst: &Path) -> io::Result<bool> {
+    copy_then_remove_hooked(src, dst, || {})
+}
+
+#[doc(hidden)] // `before_check` runs between copying and re-reading the source: tests change the source there
+pub fn copy_then_remove_hooked(src: &Path, dst: &Path, before_check: impl FnOnce()) -> io::Result<bool> {
+    let exists = |p: &Path| fs::symlink_metadata(p).is_ok();
+    if exists(dst) {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} already exists", dst.display()),
+        ));
+    }
+    let (files, dirs) = manifest(src)?;
+    let is_dir = !dirs.is_empty();
+    let tmp = dst.with_file_name(format!(".curator-incoming-{}", fname(dst)));
+    // fails when tmp exists: a leftover is never reused or deleted (after a crash it may hold the only copy)
+    let first = if is_dir {
+        fs::create_dir(&tmp).map(|_| None)
+    } else {
+        new_file(&tmp).map(Some)
+    }
+    .map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!(
+                "can't create {}: {e} (if it's left from an interrupted move, check what's in it and remove it)",
+                tmp.display()
+            ),
+        )
+    })?;
+    let drop_tmp = || {
+        let _ = if is_dir {
+            fs::remove_dir_all(&tmp) // ours: created above
+        } else {
+            fs::remove_file(&tmp)
+        };
+    };
+    let copied = (|| -> io::Result<()> {
+        if let Some(f) = first {
+            let (_, len, t) = &files[0];
+            return copy_file(src, f, *len, *t);
+        }
+        for d in dirs.iter().filter(|d| !d.as_os_str().is_empty()) {
+            fs::create_dir(tmp.join(d))?;
+        }
+        for (r, len, t) in &files {
+            copy_file(&src.join(r), new_file(&tmp.join(r))?, *len, *t)?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = copied {
+        drop_tmp();
+        return Err(e);
+    }
+    before_check();
+    if !manifest(src).is_ok_and(|(f, d)| f == files && d == dirs) {
+        drop_tmp();
+        return Err(io::Error::other(format!(
+            "{} changed while copying; will retry",
+            src.display()
+        )));
+    }
+    if exists(dst) {
+        drop_tmp();
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} appeared while copying", dst.display()),
+        ));
+    }
+    let mut left = Vec::new();
+    for (i, (r, _, _)) in files.iter().enumerate() {
+        let p = at(src, r);
+        if let Err(e) = remove_source_file(&p) {
+            if i == 0 {
+                drop_tmp();
+                return Err(io::Error::new(
+                    e.kind(),
+                    format!(
+                        "can't delete {}: {e}; the source is kept and the copy removed",
+                        p.display()
+                    ),
+                ));
+            }
+            left.push(format!("{}: {e}", p.display()));
+        }
+    }
+    for d in dirs.iter().rev() {
+        let _ = fs::remove_dir(at(src, d)); // deepest first; fails (safely) on anything not copied
+    }
+    fs::rename(&tmp, dst).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!(
+                "{e}: the complete copy is at {}; rename it to {} by hand",
+                tmp.display(),
+                dst.display()
+            ),
+        )
+    })?;
+    if !left.is_empty() {
+        eprintln!(
+            "WARNING: {} was copied completely to {}, but {} source file(s) couldn't be deleted and are still there:\n  {}",
+            src.display(),
+            dst.display(),
+            left.len(),
+            left.join("\n  ")
+        );
+    }
+    Ok(left.is_empty())
+}
+
+/// A drop folder item's (files, total size, newest modification time of any file or folder in it, itself included).
+type Sig = (usize, u64, u64);
+
+fn signature(p: &Path) -> Sig {
+    let (mut n, mut size, mut newest, mut stack) = (0, 0, 0f64, vec![p.to_path_buf()]);
+    while let Some(q) = stack.pop() {
+        let Ok(m) = fs::symlink_metadata(&q) else { continue };
+        newest = newest.max(mtime(&m));
+        if m.is_dir() {
+            stack.extend(fs::read_dir(&q).into_iter().flatten().flatten().map(|e| e.path()));
+        } else {
+            n += 1;
+            size += m.len();
+        }
+    }
+    (n, size, newest.to_bits())
+}
+
+/// Drop folder items' signatures on the previous pass, and items that failed (skipped until they change).
+/// Holding it also keeps the watcher and "File inbox" from taking items in at the same time.
+type IntakeState = (BTreeMap<PathBuf, Sig>, BTreeSet<(PathBuf, Sig)>);
+static INTAKE: Mutex<IntakeState> = Mutex::new((BTreeMap::new(), BTreeSet::new()));
+
+/// Bring settled items from the drop folder (CURATOR_DROP, usually its own mount) into the library's inbox, where
+/// they are previewed and filed like anything else. Like copying a file into the inbox by hand, this isn't a
+/// logged move. Settled: unchanged since the previous pass (copy tools may keep old file times) and nothing in it
+/// changed in the last `settle` seconds. Returns how many items came in.
+pub fn intake(drop: &Path, inbox_dir: &Path, settle: f64) -> usize {
+    let mut state = INTAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let (prev, failed) = &mut *state;
+    let now = now_secs();
+    let (mut n, mut seen) = (0, BTreeMap::new());
+    for e in fs::read_dir(drop).into_iter().flatten().flatten() {
+        let (p, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+        let Ok(m) = fs::symlink_metadata(&p) else { continue };
+        if name.starts_with('.') || is_junk(&name) || m.file_type().is_symlink() {
+            continue;
+        }
+        let sig = signature(&p);
+        if failed.contains(&(p.clone(), sig)) {
+            continue;
+        }
+        if prev.get(&p) != Some(&sig) || now - f64::from_bits(sig.2) < settle {
+            seen.insert(p, sig); // new, still being copied, or changed since the last pass
+            continue;
+        }
+        let dst = unique(inbox_dir.join(&name), m.is_dir());
+        match mkdirs(inbox_dir).and_then(|_| move_path(&p, &dst)) {
+            Ok(true) => n += 1,
+            Ok(false) => {
+                n += 1;
+                eprintln!("drop folder: {name}: came in, but leftovers stay in the drop folder until they change");
+                failed.insert((p.clone(), signature(&p)));
+            }
+            Err(e) if signature(&p) == sig => {
+                eprintln!("drop folder: {name}: {e}; skipped until it changes");
+                failed.insert((p, sig));
+            }
+            Err(e) => eprintln!("drop folder: {name}: {e}"), // it changed: settles again, then retried
+        }
+    }
+    prev.retain(|k, _| !k.starts_with(drop));
+    prev.extend(seen);
+    n
 }
 
 fn mkdirs(d: &Path) -> std::io::Result<()> {
@@ -602,11 +909,11 @@ pub fn apply(
                     } else {
                         format!("{} - {}", fname(&dst), safe(&m.publisher))
                     };
-                    dst = unique(dst.with_file_name(name));
+                    dst = unique(dst.with_file_name(name), true);
                 }
             }
             if m.kind == "file" {
-                return mv(&mut log, &run, trigger, by, root, &src, &unique(dst.clone()));
+                return mv(&mut log, &run, trigger, by, root, &src, &unique(dst.clone(), false));
             }
             if m.kind == "folder" && !dst.exists() {
                 return mv(&mut log, &run, trigger, by, root, &src, &dst);
@@ -621,11 +928,14 @@ pub fn apply(
                 let mut target = dst.join(m.rename.clone().unwrap_or_else(|| fname(&it)));
                 if target.exists() {
                     let same = it.is_file() && target.is_file() && it.metadata()?.len() == target.metadata()?.len();
-                    target = unique(if same {
-                        root.join("_Duplicates").join(rel(&it, root))
-                    } else {
-                        target
-                    });
+                    target = unique(
+                        if same {
+                            root.join("_Duplicates").join(rel(&it, root))
+                        } else {
+                            target
+                        },
+                        it.is_dir(),
+                    );
                 }
                 mv(&mut log, &run, trigger, by, root, &it, &target)?;
             }
@@ -659,7 +969,7 @@ fn mv(
     dst: &Path,
 ) -> std::io::Result<()> {
     mkdirs(dst.parent().unwrap())?;
-    fs::rename(src, dst)?;
+    move_path(src, dst)?;
     writeln!(
         log,
         "{}",
@@ -715,13 +1025,22 @@ pub fn needs_cover(kind: &str, images: &[String]) -> bool {
 pub fn cover_preview(db: &Connection) -> Result<Vec<Value>> {
     Ok(load_assets(db)?
         .into_iter()
-        .filter(|a| needs_cover(&a.kind, &a.images))
         .filter_map(|a| {
+            // the index holds /lib/ URLs; the preview shows real file names
+            let images: Vec<String> = a
+                .images
+                .iter()
+                .map(|u| percent_encoding::percent_decode_str(u).decode_utf8_lossy().into_owned())
+                .collect();
+            if !needs_cover(&a.kind, &images) {
+                return None;
+            }
             let id = a.packages.iter().find_map(|p| store_id(p.store.as_ref()?))?;
-            let cover = store_category(db, &id, false).1; // cache only: a preview never goes online
+            // cache only: a preview never goes online
+            let cover = store_category(db, &id, false).1.filter(|u| cover_url_ok(u));
             Some(
                 json!({"id": a.id, "name": a.name, "path": a.path, "thumb": a.thumb, "cover": cover,
-                        "replaces": info_images(&a.images)}),
+                        "replaces": info_images(&images)}),
             )
         })
         .collect())
@@ -754,6 +1073,10 @@ pub fn fetch_covers(root: &Path, db: &Connection, found: &mut [Found]) -> Result
     set_state(db, "scan_total", todo.len())?;
     let mut saved = 0;
     for (n, (i, id)) in todo.iter().enumerate() {
+        if !replace_covers(db) {
+            println!("covers: turned off, stopping");
+            break; // an admin turned it off mid-scan
+        }
         if let Some(p) = store_category(db, id, true)
             .1
             .and_then(|url| replace_cover(&url, &root.join(&found[*i].path)))
@@ -896,7 +1219,7 @@ pub fn undo(root: &Path, data: &Path, run: Option<&str>, by: &str) -> Result<()>
         );
         if dst.exists() && !src.exists() {
             mkdirs(src.parent().unwrap())?;
-            fs::rename(&dst, &src)?;
+            move_path(&dst, &src)?;
             prune_empty(root, dst.parent().map(Path::to_path_buf).unwrap_or_default(), &[]);
             n += 1;
         } else {
@@ -917,7 +1240,17 @@ pub fn undo(root: &Path, data: &Path, run: Option<&str>, by: &str) -> Result<()>
 
 /// Every `every` seconds: file the inbox (when the saved "auto_file" setting says so, else `file`), and re-index on the first pass, when the inbox's
 /// contents change, after moves, and at least daily. So new inbox items show up within a minute either way.
-pub fn watch(root: &Path, data: &Path, workers: usize, inbox: &str, every: u64, settle: f64, file: bool) -> ! {
+#[allow(clippy::too_many_arguments)] // the CLI's settings, passed straight through
+pub fn watch(
+    root: &Path,
+    data: &Path,
+    workers: usize,
+    inbox: &str,
+    drop: Option<&Path>,
+    every: u64,
+    settle: f64,
+    file: bool,
+) -> ! {
     // ponytail: walks the inbox each pass; fine for a drop folder, not for a huge one
     let inbox_now = || {
         walk_files(&root.join(inbox), root)
@@ -928,8 +1261,11 @@ pub fn watch(root: &Path, data: &Path, workers: usize, inbox: &str, every: u64, 
     let (mut last_scan, mut seen) = (0u64, None);
     loop {
         // not while a job from the web UI (filing, re-sort, undo) is moving things
-        let file = !JOB_RUNNING.load(std::sync::atomic::Ordering::Relaxed)
-            && connect(data).ok().map_or(file, |db| auto_file(&db, file));
+        let busy = JOB_RUNNING.load(std::sync::atomic::Ordering::Relaxed);
+        if let Some(d) = drop.filter(|_| !busy) {
+            intake(d, &root.join(inbox), settle); // the inbox changes, so the scan below picks them up
+        }
+        let file = !busy && connect(data).ok().map_or(file, |db| auto_file(&db, file));
         let moved = if !file {
             0
         } else {
