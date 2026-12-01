@@ -135,7 +135,7 @@ To keep it running, use whatever your system uses for services (systemd, launchd
 
 ## Building from source
 
-You need current stable Rust, a C toolchain (SQLite is compiled from source) and Node 22. Build the UI first: it
+You need current stable Rust, a C toolchain (SQLite is compiled from source) and Node 24 (LTS). Build the UI first: it
 is embedded into the binary at compile time.
 
 ```sh
