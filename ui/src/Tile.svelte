@@ -1,0 +1,31 @@
+<script>
+  import Icon from './Icon.svelte'
+  import { size } from './lib.js'
+  let { asset, picked = false, dest = '', need = false, onclick } = $props()
+  const indexing = $derived(asset.packages.some((p) => !p.nfiles && !p.error && p.path.endsWith('.unitypackage')))
+  const broken = $derived(asset.packages.some((p) => p.error))
+</script>
+
+<button class="t" class:pick={picked} class:need class:idxing={indexing} class:err={broken} {onclick} title={asset.name}>
+  {#if asset.thumb && !need}
+    <img class="img" src={asset.thumb} alt="" loading="lazy" decoding="async" />
+  {:else}
+    <div class="nop">{need ? '' : 'no preview'}</div>
+  {/if}
+  {#if dest}
+    <span class="dest">{dest}</span>
+    <span class="flag"><Icon name={need ? 'bang' : 'check'} size={13} /></span>
+  {/if}
+  <div class="cap">
+    <b>{asset.name}</b>
+    {#if asset.latest?.newer && !need}
+      <span class="upd" title="Version {asset.latest.name} is on the Asset Store">v{asset.version} → {asset.latest.name}</span>
+    {:else}
+      <span>{broken ? "can't read package" : need ? 'pick a category' : [asset.version && 'v' + asset.version, size(asset.size)].filter(Boolean).join(' · ')}</span>
+    {/if}
+  </div>
+  {#if picked}
+    <i class="hd" style="top:-4px;left:-4px"></i><i class="hd" style="top:-4px;right:-4px"></i>
+    <i class="hd" style="bottom:-4px;left:-4px"></i><i class="hd" style="bottom:-4px;right:-4px"></i>
+  {/if}
+</button>

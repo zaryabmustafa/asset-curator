@@ -1,0 +1,16 @@
+services:
+  curator:
+    build: .
+    container_name: curator
+    # user: "99:100"          # the image already runs as 99:100 (Unraid's nobody:users); set another uid:gid here
+    ports: ["8777:8777"]
+    environment:
+      CURATOR_ADMIN_USER: "admin"                 # sign-in name
+      # CURATOR_ADMIN_NAME: "Your Name"           # name shown in the sidebar
+      CURATOR_ADMIN_PASSWORD: "change-me-please"  # required: Curator refuses to start until you change this; the admin signs in with it and adds the team in Users
+      # CURATOR_DISPLAY_ROOT: "U:" # path "Copy path" gives users who reach the library through a mapped drive
+      CURATOR_WORKERS: "4"        # packages read in parallel; keep near the number of disks
+    volumes:
+      - /path/to/your/asset-library:/assets   # writable: organize moves files (logged in data/moves.log)
+      - ./data:/data                          # index, moves.log, folders.json; writable by 99:100 (chown -R 99:100 data)
+    restart: unless-stopped

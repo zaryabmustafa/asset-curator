@@ -1,0 +1,218 @@
+<script>
+  import { onMount } from 'svelte'
+  import Icon from './Icon.svelte'
+
+  /** src: URL of the model; pkg: the package it came from (textures are looked up there by file name). */
+  let { src, name, pkg = null, path = '', onclose } = $props()
+
+  let dialog, canvas, wrap
+  let status = $state('loading') // loading | ready | error
+  let err = $state('')
+  let stats = $state('')
+  let wire = $state(false)
+  let spin = $state(true)
+  let root = null // loaded model
+  let controls = null
+
+  $effect(() => {
+    wire
+    root?.traverse((o) => o.isMesh && [o.material].flat().forEach((m) => (m.wireframe = wire)))
+  })
+  $effect(() => {
+    if (controls) controls.autoRotate = spin
+  })
+
+  onMount(() => {
+    dialog.showModal()
+    let frame, renderer, observer, closed = false
+    ;(async () => {
+      try {
+        const THREE = await import('three')
+        const { OrbitControls } = await import('three/examples/jsm/controls/OrbitControls.js')
+        const ext = name.split('.').pop().toLowerCase()
+
+        const manager = new THREE.LoadingManager()
+        const settled = new Promise((res) => {
+          manager.onLoad = res // the model and every texture it asked for are done
+          manager.onError = () => {}
+        })
+        if (pkg) {
+          // a model refers to its textures by name (often an absolute path on the author's machine): fetch them
+          // from the same package by file name instead
+          manager.setURLModifier((u) =>
+            u === src || u.startsWith('blob:') || u.startsWith('data:')
+              ? u
+              : `/api/extract?pkg=${encodeURIComponent(pkg)}&name=${encodeURIComponent(decodeURIComponent(u).split(/[\\/]/).pop())}` +
+                (/\.tga$/i.test(u) ? '' : '&as=image'), // tif/psd/bmp arrive as PNG; TGALoader reads .tga itself
+          )
+        }
+        const { TGALoader } = await import('three/examples/jsm/loaders/TGALoader.js')
+        manager.addHandler(/\.tga$/i, new TGALoader(manager))
+
+        const load = {
+          fbx: async () => new (await import('three/examples/jsm/loaders/FBXLoader.js')).FBXLoader(manager).loadAsync(src),
+          obj: async () => new (await import('three/examples/jsm/loaders/OBJLoader.js')).OBJLoader(manager).loadAsync(src),
+          gltf: async () => (await new (await import('three/examples/jsm/loaders/GLTFLoader.js')).GLTFLoader(manager).loadAsync(src)).scene,
+          dae: async () => (await new (await import('three/examples/jsm/loaders/ColladaLoader.js')).ColladaLoader(manager).loadAsync(src)).scene,
+        }
+        load.glb = load.gltf
+        const obj = await load[ext]()
+        root = obj
+
+        // dress it the way Unity would: the model's import settings -> its Unity materials -> their textures
+        let textured = 0
+        if (pkg && path) {
+          await Promise.race([settled, new Promise((r) => setTimeout(r, 4000))])
+          const mats = await fetch(`/api/materials?pkg=${encodeURIComponent(pkg)}&path=${encodeURIComponent(path)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+          if (mats) {
+            const loader = new THREE.TextureLoader()
+            const cache = {}
+            const tex = (p, srgb) => {
+              if (!cache[p]) {
+                cache[p] = loader.load(`/api/extract?pkg=${encodeURIComponent(pkg)}&path=${encodeURIComponent(p)}&as=image`)
+                if (srgb) cache[p].colorSpace = THREE.SRGBColorSpace
+              }
+              return cache[p]
+            }
+            obj.traverse((o) => {
+              if (!o.isMesh) return
+              for (const m of [o.material].flat()) {
+                if (m.map && !m.map.image) m.map = null // the FBX loader's placeholder for textures it can't read (PSD)
+                const d = mats.materials[(m.name || '').toLowerCase()] || (!m.map && mats.fallback)
+                if (!d) continue
+                if (d.color) m.color?.setRGB(d.color[0], d.color[1], d.color[2], THREE.SRGBColorSpace)
+                if (d.map) {
+                  m.map = tex(d.map, true)
+                  if (!d.color) m.color?.set(0xffffff)
+                  textured++
+                }
+                if (d.normal && 'normalMap' in m) m.normalMap = tex(d.normal, false)
+                m.needsUpdate = true
+              }
+            })
+          }
+        }
+
+        if (closed) return // closed while loading: don't start a renderer nothing will dispose
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+        renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+        renderer.outputColorSpace = THREE.SRGBColorSpace
+        const scene = new THREE.Scene()
+        const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim()
+        scene.background = new THREE.Color(css('--stage'))
+        scene.add(new THREE.HemisphereLight(0xffffff, 0x8d8b85, 2.4))
+        const sun = new THREE.DirectionalLight(0xffffff, 2)
+        sun.position.set(3, 5, 4)
+        scene.add(sun)
+
+        // center the model and frame it, whatever units the author used
+        const box = new THREE.Box3().setFromObject(obj)
+        const size = box.getSize(new THREE.Vector3()).length() || 1
+        const center = box.getCenter(new THREE.Vector3())
+        obj.position.sub(center)
+        scene.add(obj)
+        const grid = new THREE.GridHelper(size * 2, 20, css('--slice-strong'), css('--slice'))
+        grid.position.y = box.min.y - center.y
+        scene.add(grid)
+
+        const camera = new THREE.PerspectiveCamera(40, 1, size / 200, size * 200)
+        camera.position.set(size * 0.7, size * 0.45, size * 0.9)
+        controls = new OrbitControls(camera, canvas)
+        controls.enableDamping = true
+        controls.autoRotate = spin
+        controls.autoRotateSpeed = 1.2
+
+        let meshes = 0, tris = 0
+        obj.traverse((o) => {
+          if (!o.isMesh) return
+          meshes++
+          const g = o.geometry
+          tris += (g.index ? g.index.count : g.attributes.position.count) / 3
+        })
+        const clips = obj.animations || []
+        const mixer = clips.length ? new THREE.AnimationMixer(obj) : null
+        mixer?.clipAction(clips[0]).play()
+        stats = [
+          `${meshes} mesh${meshes === 1 ? '' : 'es'}`,
+          `${Math.round(tris).toLocaleString()} triangles`,
+          clips.length && `${clips.length} animation${clips.length === 1 ? '' : 's'}`,
+          textured && `${textured} textured material${textured === 1 ? '' : 's'}`,
+        ].filter(Boolean).join(' · ')
+
+        const resize = () => {
+          const { clientWidth: w, clientHeight: h } = wrap
+          renderer.setSize(w, h, false)
+          camera.aspect = w / h
+          camera.updateProjectionMatrix()
+        }
+        observer = new ResizeObserver(resize)
+        observer.observe(wrap)
+        resize()
+        const clock = new THREE.Clock()
+        const tick = () => {
+          mixer?.update(clock.getDelta())
+          controls.update()
+          renderer.render(scene, camera)
+          frame = requestAnimationFrame(tick)
+        }
+        tick()
+        status = 'ready'
+      } catch (e) {
+        const v = /FileVersion: (\d+)/.exec(e?.message || '')
+        err = v ? `It's an FBX ${v[1] / 1000} file; the viewer reads FBX 7 (2011) and newer. Unity still opens it.` : e?.message || String(e)
+        status = 'error'
+      }
+    })()
+    return () => {
+      closed = true
+      cancelAnimationFrame(frame)
+      observer?.disconnect()
+      controls?.dispose()
+      renderer?.dispose()
+    }
+  })
+</script>
+
+<dialog bind:this={dialog} class="mv" onclose={onclose} aria-label="3D preview of {name}">
+  <header>
+    <div class="ttl"><b>{name}</b><span class="mono dim">{status === 'ready' ? stats : status === 'loading' ? 'Loading…' : ''}</span></div>
+    {#if status === 'ready'}
+      <button class="btn" class:on={wire} aria-pressed={wire} onclick={() => (wire = !wire)}>Wireframe</button>
+      <button class="btn" class:on={spin} aria-pressed={spin} onclick={() => (spin = !spin)}>Turntable</button>
+    {/if}
+    <button class="btn" onclick={() => dialog.close()} aria-label="Close preview"><Icon name="close" /></button>
+  </header>
+  <div class="stage" bind:this={wrap}>
+    <canvas bind:this={canvas}></canvas>
+    {#if status === 'loading'}
+      <div class="over">
+        <p>{pkg ? 'Pulling the model out of its package…' : 'Loading the model…'}</p>
+        <div class="bar run"></div>
+      </div>
+    {:else if status === 'error'}
+      <div class="over">
+        <p><b>This model can't be shown here.</b></p>
+        <p class="dim">{err}</p>
+      </div>
+    {/if}
+  </div>
+  <footer class="dim">Drag to orbit · scroll to zoom · right-drag to pan · materials are approximate (Unity shaders aren't available outside Unity)</footer>
+</dialog>
+
+<style>
+  .mv { position: fixed; inset: 28px; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0;
+    border: 1px solid var(--slice-strong); background: var(--paper); display: flex; flex-direction: column; color: var(--txt); }
+  .mv:not([open]) { display: none; }
+  .mv::backdrop { background: #14151899; }
+  header { display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--slice); }
+  .ttl { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 12px; }
+  .ttl b { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ttl span { font-size: 12px; white-space: nowrap; }
+  .btn.on { background: var(--sel-bg); border-color: var(--sel-bg); color: var(--sel-fg); }
+  .stage { position: relative; flex: 1; min-height: 0; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  .over { position: absolute; inset: 0; display: grid; place-content: center; gap: 10px; text-align: center; background: var(--stage); padding: 24px; }
+  .over p { max-width: 56ch; }
+  .bar { height: 2px; width: 180px; justify-self: center; }
+  footer { padding: 8px 16px; border-top: 1px solid var(--slice); font-size: 12px; }
+</style>

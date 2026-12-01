@@ -1,0 +1,256 @@
+# Organizing
+
+How Curator decides where each item belongs, moves it there, records the move, and undoes it.
+
+## The short version
+
+- Drop new items into `_Unsorted/` (the inbox). Curator shows where each will go.
+- Items are filed when an Editor presses **File inbox**, or by themselves every minute when Curator runs with
+  `--watch` (the Docker default).
+- Asset Store packages go to `<store category>/<store title>/`. Other items go where your folder map says, or
+  where their contents suggest. Anything unclear goes to `_Needs Review/`.
+- The rest of the library only moves when an admin applies a whole-library re-sort, after previewing it.
+- Every move is written to `moves.log` and can be undone from the Move log.
+
+## The inbox
+
+The inbox is the folder `_Unsorted` under the library root (change it with `--inbox`). Copy packages, zips,
+archives or whole asset folders into it. Each loose package file and each asset folder in it is one item.
+
+The **Inbox** view, and the inbox strip at the top of the Library, show the waiting items, each with its
+destination or why it needs you. Curator checks the inbox every minute and re-indexes when its contents change,
+so new arrivals show up within a minute.
+Items are filed:
+
+- when an Editor or Admin presses **File inbox**, or
+- automatically every `--every` seconds (60 by default) when **File the inbox automatically** is on in
+  **Settings**. It starts on when Curator runs with `serve --watch` (the Docker default) or `watch`; an admin's
+  choice in Settings then sticks across restarts and wins over the flag. Automatic filing waits while a job
+  started from the web UI runs, and skips items an undo put back in the inbox (file those by hand), or
+- when you run `curator organize --apply`.
+
+The inbox folder itself is never removed, even when empty, and is never treated as an asset itself (nor is
+`_Needs Review`), even when it holds only loose files.
+
+The **Inbox** view is a preview: it uses only Asset Store answers Curator already has from scans. Filing looks
+up the rest, so an item the store hasn't answered for yet can land somewhere other than the preview said.
+
+**Settle time.** An item is skipped while any file in it changed in the last `--settle` seconds (600 by
+default), so a copy still in progress is not filed. It is picked up on a later pass.
+
+## Where an item goes
+
+### Asset Store packages
+
+A `.unitypackage` downloaded through Unity carries its store ID in its header. For each product Curator reads
+its store page, `https://assetstore.unity.com/packages/slug/<id>`, which redirects to the product's current
+category path. The category names come from that page.
+
+- **Destination:** `<store category>/<title>/`, for example `Tools/Behavior AI/Emerald AI 3.0/`. The category
+  is the store's current one; the folder name is the title recorded in the package. When an item holds several
+  store packages, the one with the highest store version ID decides.
+- **Requests:** one per product, then a one-second pause. Results are cached in the index and re-read after a
+  week. A product whose page is gone (404) is treated as not on the store. On a network error the cached result
+  is kept and the lookup is retried next time.
+- **Offline:** with `--offline` only cached lookups are used. A product never looked up is treated like a
+  non-store item.
+- **Same product, another version:** when the destination folder already exists, the new item is merged into
+  it, so all versions of a product live in one folder.
+- **Different product, same name:** when the existing folder holds store packages of a different product only,
+  the new folder is named `<title> - <publisher>` instead.
+
+Folder and file names are made safe for Windows and SMB: characters like `< > : " / \ | ? *` become spaces, and
+trailing dots and spaces are dropped.
+
+### Version in the file name
+
+When a store package's file name doesn't carry the version recorded inside it, Curator renames it:
+
+| File name | Version inside | Renamed to |
+|---|---|---|
+| `Emerald AI v3.1.unitypackage` | `3.2.1` | `Emerald AI v3.2.1.unitypackage` |
+| `EmeraldAI.unitypackage` | `3.2.1` | `EmeraldAI v3.2.1.unitypackage` |
+| `Emerald AI 3.2.1.unitypackage` | `3.2.1` | unchanged |
+
+The last dotted number in the name is replaced; if there is none, ` v<version>` is appended. A package being
+moved is renamed as it moves; a package already in the right place is renamed where it is. Each rename is a
+logged, undoable move.
+
+### Items not on the store
+
+Zips, archives, asset folders and packages without a store ID (or whose store category is unknown) are placed
+in this order:
+
+1. **Your folder map.** Admins edit it under **Settings › Folder map**; it is saved as `folders.json` in the data
+   folder, which you can also edit by hand. The longest key that matches the start of
+   the item's path (including its own name) gives its category. A `null` value means "leave this alone". Copy
+   [`folders.example.json`](../folders.example.json) as a starting point:
+
+   ```json
+   {
+     "3D Models/Vehicles": "3D/Vehicles",
+     "Sounds": "Audio",
+     "Shaders": "VFX/Shaders",
+     "Internal": null
+   }
+   ```
+
+   Keys are paths relative to the library root, with `/`. The map is meant for the whole-library re-sort of an
+   existing collection; items in the inbox have paths that start with `_Unsorted/`.
+
+2. **What's inside.** Curator counts the files in the item by kind and picks the category with the most:
+
+   | Kind | Category | Weight |
+   |---|---|---|
+   | audio | `Audio` | 1 |
+   | shader | `VFX/Shaders` | 1 |
+   | animation | `3D/Animations` | 1 |
+   | model, prefab | `3D` | 1 each |
+   | script | `Tools/Utilities` | 1 |
+   | texture, material | `2D/Textures & Materials` | 0.2 each |
+
+   Textures count little because almost every pack has them.
+
+3. **`_Needs Review`.** If neither gives an answer (for example a `.rar` or `.7z`, whose contents Curator can't
+   read), the item goes to `_Needs Review/<name>/`.
+
+Non-store items keep their name. A loose file such as `Footsteps.zip` goes into a folder named after it:
+`Audio/Footsteps/Footsteps.zip`.
+
+### Needs review
+
+The **Needs review** view lists everything in `_Needs Review/`, with why it is there (*Can't look inside
+.rar/.7z files*, *Not on the Asset Store*, *No longer on the Asset Store*, *Asset Store not reached yet* when a
+lookup failed and will be retried, *Its store page has no category*, or *On the Asset Store as ...* when the
+store has answered since it was filed here), where it came from, and a suggested category: the store's when it
+has one, otherwise a guess from its contents. Pick a category and press **File**, or **File N with a category** for all items that
+have one. This needs the Editor role. Items keep their names; the move is logged as *Filed by hand* and can be
+undone. Items you leave here stay until you file them.
+
+### Name clashes and duplicates
+
+Curator never overwrites a file. When a file with the same name already exists at the destination:
+
+- **same size:** the incoming file is treated as a duplicate and moved to `_Duplicates/`, under the path it came
+  from;
+- **different size:** the incoming file is renamed `name (2).ext`, `name (3).ext` and so on.
+
+Duplicates are detected by name and size only, not by content. Review `_Duplicates/` (the **Duplicates** view)
+and delete what you don't need yourself.
+
+## Re-sorting the whole library
+
+To bring an existing collection into the store's categories, or to catch up after the store changes its
+categories:
+
+1. An admin opens **Move log** and presses **Preview re-sort of whole library**. Curator plans every item in the
+   library (this makes store lookups, so it can take a while) and saves the plan to `plan.json`. Nothing moves.
+2. The preview shows how many items will move, how many go to Needs review, totals per top-level category and the
+   first moves. Deletions are always 0.
+3. Press **Apply N moves**, or **Discard**. Items that moved or vanished since the preview are skipped. After the
+   moves, Curator rescans.
+
+What a re-sort leaves alone: `_Duplicates/`, items mapped to `null` in `folders.json`, and items without a store
+category that already sit under a store top-level folder (`2D`, `3D`, `Add-Ons`, `Audio`, `Decentralization`,
+`Essentials`, `Templates`, `Tools`, `VFX`) or in `_Needs Review`. Store packages are moved to their current
+category even if they were sorted before.
+
+From the command line, `organize --all` prints the plan and `--apply` plans and applies in one step:
+
+```sh
+curator --root "D:/Unity Assets" organize --all           # dry run: prints every move and note
+curator --root "D:/Unity Assets" organize --all --apply   # do it
+```
+
+## The move log and undo
+
+Every move is appended to `moves.log` in the data folder as one JSON line, with the run it belongs to, what
+started it (`inbox`, `all` or `manual`), who (a user name, `auto` for the watch loop, or `cli`), and the source
+and destination paths relative to the root.
+
+The **Move log** view lists the last 100 runs, newest first. Click a run to see its moves. Admins can press
+**Undo** on any run that hasn't been undone. From the command line:
+
+```sh
+curator --root "D:/Unity Assets" undo                      # the last run not yet undone
+curator --root "D:/Unity Assets" undo --run 1764570000000  # a specific run
+```
+
+Undo moves each file or folder back, in reverse order, and records who undid the run. It skips a move when the
+item has been moved again since, or when something now occupies its old path; those are reported and left as
+they are. A run can be undone once. To redo it, organize again.
+
+## Covers
+
+During every scan (unless `--offline`), each asset **folder** that holds an Asset Store package gets the store's
+cover image (420×280, about 20 KB) saved beside the package as `Info.jpg`. Curator downloads the cover first.
+Only once the download succeeded does it **delete every image in that folder whose name starts with `Info`**
+(`.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`, any case) and put `Info.jpg` in their place. If the store serves a
+PNG instead, the file is `Info.png`.
+
+A folder whose only `Info` image is already `Info.jpg` is left alone, so each cover is fetched once. Loose
+package files in a category folder get no cover until they are filed into a folder of their own.
+
+Cover replacement is not a move: it is not in `moves.log` and undo does not bring the old image back. If you
+want to keep your own `Info` images, run with `--offline`.
+
+## What Curator changes on disk
+
+Curator never deletes a package or any file you put in the library, with one exception: the `Info` images
+replaced by store covers, described above. Precisely, it:
+
+- **moves and renames** items when filing the inbox, filing from Needs review, applying a re-sort or undoing
+  (all logged and undoable, except that undo itself is not undoable);
+- **creates folders** for destinations, including the inbox and `_Duplicates`. On Linux and macOS new folders
+  get mode `0775` so the share stays writable for its group (`users` on Unraid);
+- **removes folders left empty** by a move or an undo, walking upward, but never the library root or the inbox;
+- **writes covers** during scans and deletes the `Info` images they replace, as described in [Covers](#covers).
+
+Plain scans and the inbox preview never move anything.
+
+## Worked example
+
+Before, with Curator running `serve --watch`:
+
+```text
+U:\
+├── _Unsorted\
+│   ├── Emerald AI v3.1.unitypackage    store package, header version 3.2.1, store category Tools / Behavior AI
+│   ├── Footsteps Pack\                 40 .wav files, not on the store
+│   └── weird-thing.rar
+└── Tools\
+    └── Behavior AI\
+        └── Emerald AI 3.0\
+            ├── Emerald AI v3.0.4.unitypackage
+            └── Info.png
+```
+
+Once nothing in them has changed for the settle time (10 minutes), the next watch pass files all three:
+
+```text
+U:\
+├── _Unsorted\                          kept, now empty
+├── _Needs Review\
+│   └── weird-thing\
+│       └── weird-thing.rar             can't look inside .rar
+├── Audio\
+│   └── Footsteps Pack\                 sorted by contents
+└── Tools\
+    └── Behavior AI\
+        └── Emerald AI 3.0\
+            ├── Emerald AI v3.0.4.unitypackage
+            ├── Emerald AI v3.2.1.unitypackage   merged and renamed to its real version
+            └── Info.jpg                          store cover; replaced Info.png in the scan after the move
+```
+
+`moves.log` gains one line per move, all with the same run:
+
+```json
+{"run":"1764570000000","trigger":"inbox","by":"auto","src":"_Unsorted/Emerald AI v3.1.unitypackage","dst":"Tools/Behavior AI/Emerald AI 3.0/Emerald AI v3.2.1.unitypackage"}
+{"run":"1764570000000","trigger":"inbox","by":"auto","src":"_Unsorted/Footsteps Pack","dst":"Audio/Footsteps Pack"}
+{"run":"1764570000000","trigger":"inbox","by":"auto","src":"_Unsorted/weird-thing.rar","dst":"_Needs Review/weird-thing/weird-thing.rar"}
+```
+
+Undoing that run puts all three back in `_Unsorted/` and removes folders the undo leaves empty (here `Audio`
+and `_Needs Review`, if nothing else is in them). `Info.jpg`
+stays: cover replacement is not undone.

@@ -1,0 +1,5 @@
+# Store text files with LF in the repo (CI runs on Linux); check out with the platform default.
+* text=auto
+*.png binary
+*.jpg binary
+*.woff2 binary

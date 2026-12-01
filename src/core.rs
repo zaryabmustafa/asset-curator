@@ -1,0 +1,809 @@
+//! Package readers, library classification and the incremental index.
+use anyhow::Result;
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{BufReader, Read};
+use std::path::Path;
+use std::sync::{mpsc, Mutex};
+use std::time::UNIX_EPOCH;
+
+pub const PKG_EXT: &[&str] = &["unitypackage", "zip", "rar", "7z"];
+pub const IMG_EXT: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
+const SKIP_DIRS: &[&str] = &["_Duplicates", "#recycle", "@eaDir", ".Recycle.Bin"];
+const MAX_PREVIEWS: usize = 300; // ponytail: per package cap keeps the db small; raise if every thumbnail matters
+
+/// Stable short id (FNV-1a), used for asset ids and URLs.
+pub fn id_of(s: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100_0000_01b3);
+    }
+    format!("{h:016x}")[..12].to_string()
+}
+
+/// Blake2s-256 hex: stored session tokens and extract cache keys (unguessable, no collisions).
+pub fn digest(s: &str) -> String {
+    use blake2::Digest;
+    blake2::Blake2s256::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The data folder can't live inside the library: /lib would serve the index, sessions and moves.log.
+pub fn check_data_dir(root: &Path, data: &Path) -> Result<()> {
+    fs::create_dir_all(data)?;
+    if fs::canonicalize(data)?.starts_with(fs::canonicalize(root)?) {
+        anyhow::bail!("the data folder ({}) is inside the library ({}); put --data / CURATOR_DATA somewhere else", data.display(), root.display().to_string().trim_start_matches(r"\\?\"));
+    }
+    Ok(())
+}
+
+pub fn ext(p: &str) -> String {
+    Path::new(p).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+pub fn fname(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Path relative to root with "/" separators, so the index is portable between Windows and Linux.
+pub fn rel(p: &Path, root: &Path) -> String {
+    // trim: a network-share root (\\?\UNC\host\share) keeps its separator when stripped
+    p.strip_prefix(root).unwrap_or(p).to_string_lossy().replace('\\', "/").trim_start_matches('/').to_string()
+}
+
+/// Last dotted number run in a name: "Emerald AI v3.2.1" -> "3.2.1".
+pub fn version_from(name: &str) -> String {
+    let runs = name.split(|c: char| !c.is_ascii_digit() && c != '.').flat_map(|s| s.split(".."));
+    runs.map(|s| s.trim_matches('.')).filter(|s| s.contains('.')).last().unwrap_or("").into()
+}
+
+/// What a file is, by extension (file lists, search filters, guessing a category from contents).
+pub fn kind_of(path: &str) -> &'static str {
+    match ext(path).as_str() {
+        "prefab" => "prefab",
+        "fbx" | "obj" | "blend" | "dae" | "max" | "ma" | "mb" | "3ds" => "model",
+        "png" | "jpg" | "jpeg" | "tga" | "psd" | "exr" | "tif" | "tiff" | "bmp" | "hdr" | "gif" => "texture",
+        "mat" => "material",
+        "wav" | "mp3" | "ogg" | "aif" | "aiff" | "flac" => "audio",
+        "cs" | "js" | "dll" => "script",
+        "shader" | "shadergraph" | "cginc" | "hlsl" | "compute" => "shader",
+        "unity" => "scene",
+        "anim" | "controller" | "overridecontroller" => "animation",
+        _ => "other",
+    }
+}
+
+fn mtime(m: &fs::Metadata) -> f64 {
+    m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs_f64())
+}
+
+// ------------------------------------------------------------------ package readers
+
+/// Asset Store packages carry JSON metadata in the gzip header's FEXTRA field, subfield "A$".
+pub fn store_meta(path: &Path) -> Option<Value> {
+    let gz = flate2::read::GzDecoder::new(File::open(path).ok()?); // parses the header right away
+    let ex = gz.header()?.extra()?;
+    let mut i = 0;
+    while i + 4 <= ex.len() {
+        let len = u16::from_le_bytes([ex[i + 2], ex[i + 3]]) as usize;
+        if &ex[i..i + 2] == b"A$" {
+            return serde_json::from_slice(ex.get(i + 4..i + 4 + len)?).ok();
+        }
+        i += 4 + len;
+    }
+    None
+}
+
+/// A file inside a package: its path, size and (for .unitypackage) the baked preview PNG.
+pub struct Inner {
+    pub path: String,
+    pub size: u64,
+    pub preview: Option<Vec<u8>>,
+}
+
+type Entry<'a> = tar::Entry<'a, flate2::read::GzDecoder<BufReader<File>>>;
+
+/// Stream a .unitypackage (tar.gz of <guid>/<leaf> entries): f(guid, leaf, entry) for each, until f returns true.
+fn each_entry(path: &Path, mut f: impl FnMut(String, &str, &mut Entry) -> Result<bool>) -> Result<()> {
+    let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(BufReader::with_capacity(1 << 20, File::open(path)?)));
+    for e in ar.entries()? {
+        let mut e = e?;
+        let name = e.path()?.to_string_lossy().trim_start_matches("./").to_string();
+        let Some((guid, leaf)) = name.split_once('/') else { continue };
+        if f(guid.to_string(), leaf, &mut e)? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// A <guid>/pathname entry: the file's path inside the package on its first line (only its first 4 KB are read).
+fn pathname(e: &mut Entry) -> Result<String> {
+    let mut b = Vec::new();
+    e.take(4096).read_to_end(&mut b)?;
+    Ok(String::from_utf8_lossy(&b).lines().next().unwrap_or("").trim().to_string())
+}
+
+const PREVIEW_MAX: u64 = 8 << 20;
+const ENTRY_MAX: u64 = 512 << 20; // one extracted file, and all data held back while extracting
+
+/// All of an archive entry, or an error past `max` bytes (zip bombs, hostile headers).
+fn read_capped(r: impl Read, max: u64) -> Result<Vec<u8>> {
+    let mut b = Vec::new();
+    r.take(max + 1).read_to_end(&mut b)?;
+    anyhow::ensure!(b.len() as u64 <= max, "a file inside the package is over {} MB", max >> 20);
+    Ok(b)
+}
+
+/// Stream the tar.gz once: <guid>/pathname holds the path, <guid>/asset the data, <guid>/preview.png a thumbnail.
+/// Folders have a pathname but no asset entry and are skipped.
+pub fn unitypackage_files(path: &Path, previews: bool) -> Result<Vec<Inner>> {
+    let (mut paths, mut sizes, mut prevs) = (HashMap::new(), HashMap::new(), HashMap::new());
+    each_entry(path, |guid, leaf, e| {
+        match leaf {
+            "asset" => {
+                sizes.insert(guid, e.size());
+            }
+            "pathname" => {
+                paths.insert(guid, pathname(e)?);
+            }
+            "preview.png" if previews && prevs.len() < MAX_PREVIEWS => {
+                if let Ok(v) = read_capped(e, PREVIEW_MAX) {
+                    prevs.insert(guid, v); // a bigger one is no thumbnail: skipped
+                }
+            }
+            _ => {}
+        }
+        Ok(false)
+    })?;
+    Ok(paths
+        .into_iter()
+        .filter_map(|(g, p)| Some(Inner { path: p, size: *sizes.get(&g)?, preview: prevs.remove(&g) }))
+        .collect())
+}
+
+/// One file out of a package by its inner path (for the 3D viewer). A .unitypackage is read from the start
+/// until that file; its data entry often comes before its path entry, so one entry at a time is held back.
+pub fn extract(pkg: &Path, inner: &str) -> Result<Option<Vec<u8>>> {
+    match ext(&pkg.to_string_lossy()).as_str() {
+        "unitypackage" => {
+            let (mut names, mut pending, mut found): (HashMap<String, String>, HashMap<String, Vec<u8>>, _) = Default::default();
+            let mut held_bytes = 0;
+            each_entry(pkg, |guid, leaf, e| {
+                match leaf {
+                    "pathname" => {
+                        let p = pathname(e)?;
+                        let held = pending.remove(&guid);
+                        if p == inner && held.is_some() {
+                            found = held;
+                            return Ok(true);
+                        }
+                        held_bytes -= held.map_or(0, |h| h.len());
+                        names.insert(guid, p);
+                    }
+                    "asset" => {
+                        let known = names.get(&guid).map(|p| p == inner);
+                        if known == Some(false) {
+                            return Ok(false);
+                        }
+                        let b = read_capped(e, ENTRY_MAX)?;
+                        if known == Some(true) {
+                            found = Some(b);
+                            return Ok(true);
+                        }
+                        held_bytes += b.len();
+                        anyhow::ensure!(held_bytes as u64 <= ENTRY_MAX, "package holds over {} MB of files before their names", ENTRY_MAX >> 20);
+                        pending.insert(guid, b);
+                    }
+                    _ => {}
+                }
+                Ok(false)
+            })?;
+            Ok(found)
+        }
+        "zip" => {
+            let mut z = zip::ZipArchive::new(BufReader::new(File::open(pkg)?))?;
+            let Ok(f) = z.by_name(inner) else { return Ok(None) };
+            Ok(Some(read_capped(f, ENTRY_MAX)?))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Unity guids are hex text; in binary files each byte stores its two hex digits low nibble first.
+fn guid_bytes(hex: &str) -> Vec<u8> {
+    let d: Vec<u8> = hex.bytes().filter_map(|c| (c as char).to_digit(16).map(|v| v as u8)).collect();
+    d.chunks(2).filter(|c| c.len() == 2).map(|c| (c[1] << 4) | c[0]).collect()
+}
+
+/// A texture in a format browsers can show: PNG/JPEG pass through, TGA/TIFF/BMP/PSD become PNG (max 2048 px).
+pub fn browser_image(bytes: Vec<u8>, name: &str) -> Result<Vec<u8>> {
+    let e = ext(name);
+    if matches!(e.as_str(), "png" | "jpg" | "jpeg") {
+        return Ok(bytes);
+    }
+    let img = if e == "psd" {
+        // the psd crate allocates width x height up front: check the header first (height at 14, width at 18)
+        let dim = |at: usize| bytes.get(at..at + 4).map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+        anyhow::ensure!(dim(14) <= 8192 && dim(18) <= 8192, "psd larger than 8192 px");
+        let p = psd::Psd::from_bytes(&bytes).map_err(|e| anyhow::anyhow!("psd: {e}"))?;
+        image::RgbaImage::from_raw(p.width(), p.height(), p.rgba()).map(image::DynamicImage::ImageRgba8).ok_or_else(|| anyhow::anyhow!("psd size"))?
+    } else {
+        image::load_from_memory(&bytes)?
+    };
+    let img = if img.width().max(img.height()) > 2048 { img.thumbnail(2048, 2048) } else { img };
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png)?;
+    Ok(out.into_inner())
+}
+
+/// How Unity would dress a model from this package: its import settings (.meta) map each FBX material name to a
+/// Unity material (.mat), whose base color, main texture and normal map we read. Materials are also offered by
+/// their own name (Unity's "search by name" convention), plus a fallback named after the model file.
+/// Texture values are paths inside the package.
+pub fn package_materials(pkg: &Path, model: &str) -> Result<Value> {
+    let (mut paths, mut metas, mut assets): (HashMap<String, String>, HashMap<String, String>, HashMap<String, Vec<u8>>) = Default::default();
+    each_entry(pkg, |guid, leaf, e| {
+        let small = e.size() < 512 * 1024;
+        match leaf {
+            "pathname" => {
+                let p = pathname(e)?;
+                if !p.to_lowercase().ends_with(".mat") {
+                    assets.remove(&guid); // only material text is kept
+                }
+                paths.insert(guid, p);
+            }
+            "asset.meta" if small => {
+                let mut s = String::new();
+                let _ = e.read_to_string(&mut s); // not text: kept empty
+                metas.insert(guid, s);
+            }
+            "asset" if small && paths.get(&guid).is_none_or(|p| p.to_lowercase().ends_with(".mat")) => {
+                let mut b = Vec::new();
+                e.read_to_end(&mut b)?;
+                assets.insert(guid, b);
+            }
+            _ => {}
+        }
+        Ok(false)
+    })?;
+    let textures: Vec<(&String, &String)> = paths
+        .iter()
+        .filter(|(_, p)| matches!(ext(p).as_str(), "png" | "jpg" | "jpeg" | "tga" | "tif" | "tiff" | "psd" | "bmp"))
+        .collect();
+    let mat = |guid: &str| -> Option<Value> {
+        let raw = assets.get(guid)?;
+        let Some(y) = std::str::from_utf8(raw).ok().filter(|y| y.starts_with("%YAML")) else {
+            // binary .mat (older Unity): it lists the files it references by their 16-byte guid, so find which
+            // textures appear in it; names tell normal maps from the main texture.
+            // ponytail: no property names here, so a material with several color textures gets the first one
+            let refs = |g: &str| { let gb = guid_bytes(g); gb.len() == 16 && raw.windows(16).any(|w| w == gb) };
+            let hits: Vec<&String> = textures.iter().filter(|(g, _)| refs(g)).map(|(_, p)| *p).collect();
+            let normal = |p: &str| {
+                let n = fname(Path::new(p)).to_lowercase();
+                ["normal", "_nrm", "_n.", "bump", "_nm."].iter().any(|k| n.contains(k))
+            };
+            return Some(json!({"color": null, "map": hits.iter().find(|p| !normal(p)), "normal": hits.iter().find(|p| normal(p))}));
+        };
+        let (mut tex, mut key, mut color) = (HashMap::new(), String::new(), None);
+        for l in y.lines().map(str::trim) {
+            if let Some(k) = l.strip_prefix("- ").and_then(|k| k.strip_suffix(':')) {
+                key = k.to_string();
+            } else if l.starts_with("m_Texture:") && !l.contains("fileID: 0") {
+                if let Some(g) = l.split("guid: ").nth(1).map(|g| g.trim_end_matches(|c: char| !c.is_ascii_hexdigit())) {
+                    tex.insert(key.clone(), g.chars().take(32).collect::<String>());
+                }
+            } else if let Some((k, rgba)) = l.strip_prefix("- ").and_then(|x| x.split_once(": {r: ")) {
+                if color.is_none() && matches!(k, "_BaseColor" | "_Color" | "_Tint" | "_MainColor") {
+                    let n: Vec<f64> = rgba.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == 'e')).filter_map(|x| x.parse().ok()).collect();
+                    color = Some(n);
+                }
+            }
+        }
+        let pick = |keys: &[&str]| keys.iter().find_map(|k| paths.get(tex.get(*k)?).cloned());
+        Some(json!({
+            "color": color,
+            "map": pick(&["_BaseMap", "_BaseColorMap", "_MainTex", "_Albedo", "_AlbedoMap", "_Diffuse", "_MainTexture", "_BaseColorTexture"]),
+            "normal": pick(&["_BumpMap", "_NormalMap", "_Normal"]),
+        }))
+    };
+    let stem = |p: &str| Path::new(p).file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let mut out = serde_json::Map::new();
+    for (g, p) in paths.iter().filter(|(_, p)| p.to_lowercase().ends_with(".mat")) {
+        if let Some(m) = mat(g) {
+            out.insert(stem(p), m);
+        }
+    }
+    // the model's own remapping wins over name matches
+    let model_guid = paths.iter().find(|(_, p)| p.as_str() == model).map(|(g, _)| g.clone());
+    if let Some(meta) = model_guid.and_then(|g| metas.get(&g)) {
+        let (mut is_mat, mut name) = (false, None);
+        for l in meta.lines().map(str::trim) {
+            if l.starts_with("type: ") {
+                is_mat = l.ends_with("UnityEngine:Material");
+            } else if let Some(n) = l.strip_prefix("name: ").filter(|_| is_mat) {
+                name = Some(n.to_lowercase());
+            } else if let (Some(n), Some(g)) = (name.as_ref(), l.strip_prefix("second: {fileID: 2100000, guid: ")) {
+                if let Some(m) = mat(&g.chars().take(32).collect::<String>()) {
+                    out.insert(n.clone(), m);
+                }
+                name = None;
+            }
+        }
+    }
+    // otherwise: a material named after the model ("mine_bot@walk" shares mine_bot's look), or one in the Materials
+    // folder beside it, where older Unity versions created a model's materials on import
+    let ms = stem(model).split('@').next().unwrap_or("").to_string();
+    let beside = format!("{}/materials/", model.rsplit_once('/').map_or("", |x| x.0)).to_lowercase();
+    let is_mat = |p: &&String| p.to_lowercase().ends_with(".mat");
+    let fallback = [
+        paths.iter().filter(|(_, p)| is_mat(p) && !ms.is_empty() && stem(p).contains(&ms)).find_map(|(g, _)| mat(g).filter(|m| !m["map"].is_null())),
+        paths.iter().filter(|(_, p)| is_mat(p) && p.to_lowercase().starts_with(&beside)).find_map(|(g, _)| mat(g).filter(|m| !m["map"].is_null())),
+    ]
+    .into_iter()
+    .flatten()
+    .next();
+    Ok(json!({"materials": out, "fallback": fallback}))
+}
+
+/// File list of any package; .rar/.7z have no reader and list as empty.
+pub fn package_files(path: &Path, previews: bool) -> Result<Vec<Inner>> {
+    match ext(&path.to_string_lossy()).as_str() {
+        "unitypackage" => unitypackage_files(path, previews),
+        "zip" => {
+            let mut z = zip::ZipArchive::new(BufReader::new(File::open(path)?))?;
+            let mut out = Vec::new();
+            for i in 0..z.len() {
+                let f = z.by_index_raw(i)?;
+                if !f.is_dir() {
+                    out.push(Inner { path: f.name().to_string(), size: f.size(), preview: None });
+                }
+            }
+            Ok(out)
+        }
+        _ => Ok(vec![]),
+    }
+}
+
+// ------------------------------------------------------------------ library walk
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Stat {
+    pub path: String,
+    pub size: u64,
+    pub mtime: f64,
+}
+
+/// One asset as found on disk: a folder (with Info image, project files, or a leaf) or a loose package file.
+#[derive(Debug)]
+pub struct Found {
+    pub id: String,
+    pub kind: &'static str,
+    pub name: String,
+    pub path: String,
+    pub category: Vec<String>,
+    pub images: Vec<String>,
+    pub packages: Vec<Stat>,
+    pub loose: Vec<Stat>,
+}
+
+pub fn walk_files(d: &Path, root: &Path) -> Vec<Stat> {
+    let (mut out, mut stack) = (Vec::new(), vec![d.to_path_buf()]);
+    while let Some(dir) = stack.pop() {
+        for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_dir() {
+                stack.push(e.path());
+            } else if m.is_file() {
+                out.push(Stat { path: rel(&e.path(), root), size: m.len(), mtime: mtime(&m) });
+            }
+        }
+    }
+    out
+}
+
+/// A folder is one asset if it has an Info image, Unity project files, or no subfolders (unless it is a flat
+/// dump of several packages without images, like Unsorted/). Otherwise it is a category: each loose package
+/// file in it is an asset, and its subfolders are searched. The inbox and _Needs Review at the root are always
+/// containers (_Duplicates is skipped).
+pub fn classify(root: &Path, start: Option<&Path>, inbox: &str) -> Vec<Found> {
+    let start = start.unwrap_or(root).to_path_buf();
+    let cats0: Vec<String> = if start == root { vec![] } else { rel(&start, root).split('/').map(String::from).collect() };
+    let (mut out, mut stack) = (Vec::new(), vec![(start.clone(), cats0)]);
+    while let Some((d, cats)) = stack.pop() {
+        if d != root && SKIP_DIRS.contains(&fname(&d).as_str()) {
+            continue;
+        }
+        let (mut dirs, mut files) = (Vec::new(), Vec::new());
+        for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => dirs.push(e.path()),
+                Ok(t) if t.is_file() => files.push(e.path()),
+                _ => {}
+            }
+        }
+        let names: Vec<String> = files.iter().map(|p| fname(p).to_lowercase()).collect();
+        let is = |n: &String, list: &[&str]| list.contains(&ext(n).as_str());
+        let n_pkg = names.iter().filter(|n| is(n, PKG_EXT)).count();
+        let has_img = names.iter().any(|n| is(n, IMG_EXT));
+        let container = d.parent() == Some(root) && [inbox, crate::organize::REVIEW].contains(&fname(&d).as_str());
+        let is_asset = d != root
+            && d != start
+            && !container
+            && (names.iter().any(|n| n.starts_with("info") && is(n, IMG_EXT))
+                || dirs.iter().any(|p| fname(p).eq_ignore_ascii_case("assets"))
+                || names.iter().any(|n| n.ends_with(".meta"))
+                || (dirs.is_empty() && !files.is_empty() && !(n_pkg >= 2 && !has_img)));
+        if !is_asset {
+            for f in files.iter().filter(|f| is(&fname(f).to_lowercase(), PKG_EXT)) {
+                let Ok(m) = f.metadata() else { continue };
+                let r = rel(f, root);
+                let name = Path::new(&r).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                out.push(Found {
+                    id: id_of(&r),
+                    kind: "package",
+                    name,
+                    category: cats.clone(),
+                    images: vec![],
+                    packages: vec![Stat { path: r.clone(), size: m.len(), mtime: mtime(&m) }],
+                    loose: vec![],
+                    path: r,
+                });
+            }
+            for sub in dirs {
+                let mut c = cats.clone();
+                c.push(fname(&sub));
+                stack.push((sub, c));
+            }
+            continue;
+        }
+        let r = rel(&d, root);
+        let (packages, loose): (Vec<Stat>, Vec<Stat>) = walk_files(&d, root).into_iter().partition(|f| is(&f.path, PKG_EXT));
+        let mut images: Vec<String> = loose
+            .iter()
+            .filter(|f| is(&f.path.to_lowercase(), IMG_EXT) && Path::new(&f.path).parent() == Some(Path::new(&r)))
+            .map(|f| f.path.clone())
+            .collect();
+        images.sort_by_key(|p| (!fname(Path::new(p)).to_lowercase().starts_with("info"), p.clone()));
+        images.truncate(20);
+        out.push(Found {
+            id: id_of(&r),
+            kind: "folder",
+            name: fname(&d),
+            category: cats[..cats.len().saturating_sub(1)].to_vec(),
+            images,
+            packages,
+            loose,
+            path: r,
+        });
+    }
+    out
+}
+
+// ------------------------------------------------------------------ index
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Package {
+    pub path: String,
+    pub size: u64,
+    pub mtime: f64,
+    pub store: Option<Value>,
+    pub error: Option<String>,
+    pub nfiles: usize,
+    pub version: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Asset {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub path: String,
+    pub category: Vec<String>,
+    pub images: Vec<String>,
+    pub packages: Vec<Package>,
+    pub size: u64,
+    pub mtime: f64,
+    pub version: String,
+    /// URL of the card image: an Info image from the folder or a preview baked into a package.
+    pub thumb: Option<String>,
+    /// Newest version on the Asset Store: {id, name, date, newer} where newer = it's newer than the package here.
+    pub latest: Option<Value>,
+}
+
+/// A connection to an index whose schema already exists (open_db made it at startup); cheap enough per request.
+pub fn connect(data: &Path) -> Result<Connection> {
+    let db = Connection::open(data.join("curator.db"))?;
+    db.busy_timeout(std::time::Duration::from_secs(10))?;
+    Ok(db)
+}
+
+/// connect, creating the data folder and schema first.
+pub fn open_db(data: &Path) -> Result<Connection> {
+    fs::create_dir_all(data)?;
+    let db = connect(data)?;
+    db.execute_batch(
+        "pragma journal_mode=wal;
+        create table if not exists packages(path text primary key, size int, mtime real, meta text, error text, nfiles int);
+        create table if not exists files(id integer primary key, pkg text, path text, size int, preview blob);
+        create index if not exists files_pkg on files(pkg);
+        create virtual table if not exists files_fts using fts5(path, tokenize='trigram');
+        create table if not exists assets(id text primary key, json text);
+        create table if not exists loose(asset text, path text, size int);
+        create index if not exists loose_asset on loose(asset);
+        create table if not exists store_cats(id text primary key, cat text, image text, checked real);
+        create table if not exists state(key text primary key, value text);",
+    )?;
+    let _ = db.execute("alter table store_cats add column latest text", []); // added later; fails once it exists
+    Ok(db)
+}
+
+pub fn set_state(db: &Connection, k: &str, v: impl ToString) -> Result<()> {
+    db.execute("insert or replace into state values(?,?)", params![k, v.to_string()])?;
+    Ok(())
+}
+
+pub fn get_state(db: &Connection, k: &str) -> Option<String> {
+    db.query_row("select value from state where key=?", [k], |r| r.get(0)).ok()
+}
+
+fn drop_files(db: &Connection, pkg: &str) -> Result<()> {
+    db.execute("delete from files_fts where rowid in (select id from files where pkg=?)", [pkg])?;
+    db.execute("delete from files where pkg=?", [pkg])?;
+    Ok(())
+}
+
+struct Indexed {
+    stat: Stat,
+    meta: Option<Value>,
+    files: Vec<Inner>,
+    error: Option<String>,
+}
+
+fn index_one(root: &Path, s: &Stat) -> Indexed {
+    let full = root.join(&s.path);
+    let meta = if ext(&s.path) == "unitypackage" { store_meta(&full) } else { None };
+    match package_files(&full, true) {
+        Ok(files) => Indexed { stat: s.clone(), meta, files, error: None },
+        Err(e) => Indexed { stat: s.clone(), meta, files: vec![], error: Some(e.to_string()) },
+    }
+}
+
+/// Percent-encode a library path for use in a /lib/ URL.
+pub fn url_path(p: &str) -> String {
+    p.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+static SCANNING: Mutex<()> = Mutex::new(());
+
+/// Clears the "scan running" flag however the scan ends (error or panic included).
+struct ScanDone<'a>(&'a Path);
+impl Drop for ScanDone<'_> {
+    fn drop(&mut self) {
+        if let Ok(db) = connect(self.0) {
+            let _ = set_state(&db, "scan_running", 0);
+            let _ = set_state(&db, "scan_phase", "");
+        }
+    }
+}
+
+/// Index the library. Incremental: unchanged packages are skipped, moved/renamed ones (same name, size, mtime)
+/// keep their index. Only one scan runs at a time; a second caller waits for the first.
+/// `by` is shown in the UI: a user name, "automatic" or "command line".
+pub fn scan(root: &Path, data: &Path, workers: usize, inbox: &str, by: &str) -> Result<()> {
+    let _one = SCANNING.lock().unwrap_or_else(|e| e.into_inner());
+    let db = open_db(data)?;
+    set_state(&db, "scan_by", by)?;
+    set_state(&db, "scan_running", 1)?;
+    let _done = ScanDone(data);
+    set_state(&db, "scan_started", now_ms())?;
+    set_state(&db, "scan_phase", "folders")?;
+    set_state(&db, "scan_total", 0)?;
+    set_state(&db, "scan_done", 0)?;
+    let mut found = classify(root, None, inbox);
+    let pkgs: HashMap<String, Stat> =
+        found.iter().flat_map(|a| a.packages.iter().cloned()).map(|p| (p.path.clone(), p)).collect();
+    let mut known: HashMap<String, (u64, f64)> = db
+        .prepare("select path,size,mtime from packages")?
+        .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
+        .collect::<Result<_, _>>()?;
+
+    let gone: Vec<String> = known.keys().filter(|k| !pkgs.contains_key(*k)).cloned().collect();
+    let sig = |(s, m): (u64, f64)| (s, m.to_bits()); // moved or renamed: same size and mtime
+    let mut by_sig: HashMap<_, Vec<String>> = HashMap::new();
+    for g in &gone {
+        by_sig.entry(sig(known[g])).or_default().push(g.clone());
+    }
+    let (mut moved, mut removed) = (0, 0);
+    let fresh: Vec<&Stat> = pkgs.values().filter(|p| !known.contains_key(&p.path)).collect();
+    for p in fresh {
+        if let Some(old) = by_sig.get_mut(&sig((p.size, p.mtime))).and_then(Vec::pop) {
+            db.execute("update packages set path=? where path=?", params![p.path, old])?;
+            db.execute("update files set pkg=? where pkg=?", params![p.path, old])?;
+            let v = known.remove(&old).unwrap();
+            known.insert(p.path.clone(), v);
+            moved += 1;
+        }
+    }
+    for olds in by_sig.into_values() {
+        for g in olds {
+            drop_files(&db, &g)?;
+            db.execute("delete from packages where path=?", [&g])?;
+            removed += 1;
+        }
+    }
+
+    rebuild_assets(&db, &found)?; // browsable right away; package details fill in as indexing proceeds
+    set_state(&db, "scan_phase", "packages")?;
+    let todo: Vec<Stat> = pkgs.values().filter(|p| known.get(&p.path) != Some(&(p.size, p.mtime))).cloned().collect();
+    println!("{} assets, {} packages: {} to index, {moved} moved, {removed} removed", found.len(), pkgs.len(), todo.len());
+    set_state(&db, "scan_total", todo.len())?;
+
+    let queue = Mutex::new(todo.iter());
+    let (tx, rx) = mpsc::channel();
+    std::thread::scope(|s| -> Result<()> {
+        for _ in 0..workers.max(1) {
+            let tx = tx.clone();
+            let queue = &queue;
+            s.spawn(move || {
+                while let Some(p) = { let n = queue.lock().unwrap().next(); n } {
+                    if tx.send(index_one(root, p)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(tx);
+        for (i, ix) in rx.into_iter().enumerate() {
+            let t = db.unchecked_transaction()?;
+            drop_files(&t, &ix.stat.path)?;
+            {
+                let mut ins = t.prepare_cached("insert into files(pkg,path,size,preview) values(?,?,?,?)")?;
+                let mut fts = t.prepare_cached("insert into files_fts(rowid,path) values(?,?)")?;
+                for f in &ix.files {
+                    ins.execute(params![ix.stat.path, f.path, f.size, f.preview])?;
+                    fts.execute(params![t.last_insert_rowid(), f.path])?;
+                }
+            }
+            t.execute(
+                "insert or replace into packages values(?,?,?,?,?,?)",
+                params![ix.stat.path, ix.stat.size, ix.stat.mtime, ix.meta.as_ref().map(Value::to_string), ix.error, ix.files.len()],
+            )?;
+            set_state(&t, "scan_done", i + 1)?;
+            t.commit()?;
+            println!("[{}/{}] {}{}", i + 1, todo.len(), ix.stat.path, ix.error.map(|e| format!("  ERROR {e}")).unwrap_or_default());
+        }
+        Ok(())
+    })?;
+
+    crate::organize::refresh_store(&db)?;
+    crate::organize::fetch_covers(root, &db, &mut found)?;
+    rebuild_assets(&db, &found)?;
+    set_state(&db, "last_scan", now_ms())?;
+    Ok(())
+}
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Assets are cheap to rebuild from the walk + package table, so every scan rewrites them.
+fn rebuild_assets(db: &Connection, found: &[Found]) -> Result<()> {
+    let meta: HashMap<String, (Option<Value>, Option<String>, usize)> = db
+        .prepare("select path,meta,error,nfiles from packages")?
+        .query_map([], |r| {
+            let m: Option<String> = r.get(1)?;
+            Ok((r.get(0)?, (m.and_then(|m| serde_json::from_str(&m).ok()), r.get(2)?, r.get(3)?)))
+        })?
+        .collect::<Result<_, _>>()?;
+    let t = db.unchecked_transaction()?;
+    t.execute_batch("delete from assets; delete from loose;")?;
+    for f in found {
+        let mut packages: Vec<Package> = f
+            .packages
+            .iter()
+            .map(|s| {
+                let (store, error, nfiles) = meta.get(&s.path).cloned().unwrap_or((None, None, 0));
+                let version = store
+                    .as_ref()
+                    .and_then(|m| m["version"].as_str().map(String::from))
+                    .unwrap_or_else(|| version_from(&fname(Path::new(&s.path))));
+                Package { path: s.path.clone(), size: s.size, mtime: s.mtime, store, error, nfiles, version }
+            })
+            .collect();
+        packages.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
+        let images: Vec<String> = f.images.iter().map(|p| format!("/lib/{}", url_path(p))).collect();
+        let thumb = match images.first() {
+            Some(img) => Some(img.clone()),
+            None => packages.iter().find_map(|p| {
+                t.query_row(
+                    "select id from files where pkg=? and preview is not null order by (path like '%.prefab') desc limit 1",
+                    [&p.path],
+                    |r| r.get::<_, i64>(0),
+                )
+                .ok()
+                .map(|id| format!("/prev/{id}"))
+            }),
+        };
+        let latest = latest_for(&t, &packages);
+        let a = Asset {
+            id: f.id.clone(),
+            kind: f.kind.into(),
+            name: f.name.clone(),
+            path: f.path.clone(),
+            category: f.category.clone(),
+            images,
+            size: packages.iter().map(|p| p.size).sum::<u64>() + f.loose.iter().map(|l| l.size).sum::<u64>(),
+            mtime: packages.iter().map(|p| p.mtime).chain(f.loose.iter().map(|l| l.mtime)).fold(0.0, f64::max),
+            version: packages.first().map(|p| p.version.clone()).unwrap_or_else(|| version_from(&f.name)),
+            thumb,
+            latest,
+            packages,
+        };
+        t.execute("insert into assets values(?,?)", params![a.id, serde_json::to_string(&a)?])?;
+        let mut ins = t.prepare_cached("insert into loose values(?,?,?)")?;
+        for l in &f.loose {
+            ins.execute(params![a.id, l.path, l.size])?;
+        }
+    }
+    t.commit()?;
+    Ok(())
+}
+
+/// The store's newest version vs. the newest package here, compared by the store's version ids (they only grow),
+/// falling back to version names when a package has no id.
+fn latest_for(db: &Connection, packages: &[Package]) -> Option<Value> {
+    let (id, meta) = packages.iter().find_map(|p| Some((crate::organize::store_id(p.store.as_ref()?)?, p.store.as_ref()?)))?;
+    let latest: String = db.query_row("select latest from store_cats where id=? and latest is not null", [&id], |r| r.get(0)).ok()?;
+    let mut latest: Value = serde_json::from_str(&latest).ok()?;
+    latest["name"].as_str()?; // "{}": the store page had no version (removed product or layout change)
+    let num = |v: &Value| v.as_str().and_then(|s| s.parse::<u64>().ok()).or(v.as_u64());
+    let ours = packages.iter().filter_map(|p| num(&p.store.as_ref()?["version_id"])).max();
+    let newer = match (num(&latest["id"]), ours) {
+        (Some(l), Some(o)) => l > o,
+        _ => version_lt(meta["version"].as_str().unwrap_or(""), latest["name"].as_str().unwrap_or("")),
+    };
+    latest["newer"] = Value::Bool(newer);
+    Some(latest)
+}
+
+/// "1.2.10" < "1.10": compares the numbers in each version name in order.
+pub fn version_lt(a: &str, b: &str) -> bool {
+    let nums = |s: &str| s.split(|c: char| !c.is_ascii_digit()).filter(|x| !x.is_empty()).map(|x| x.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    !a.is_empty() && !b.is_empty() && nums(a) < nums(b)
+}
+
+/// Re-derive every asset's "latest store version" from the store cache (after a store re-check; no disk walk).
+pub fn refresh_latest(db: &Connection) -> Result<()> {
+    // immediate: take the write lock before reading, so a scan can't rewrite assets in between
+    let t = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+    for mut a in load_assets(&t)? {
+        a.latest = latest_for(&t, &a.packages);
+        t.execute("update assets set json=? where id=?", params![serde_json::to_string(&a)?, a.id])?;
+    }
+    t.commit()?;
+    Ok(())
+}
+
+pub fn load_assets(db: &Connection) -> Result<Vec<Asset>> {
+    let mut st = db.prepare("select json from assets")?;
+    let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+    Ok(rows.filter_map(|j| serde_json::from_str(&j.ok()?).ok()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn archive_reads_are_capped() {
+        assert_eq!(super::read_capped(&b"abc"[..], 3).unwrap(), b"abc");
+        assert!(super::read_capped(&b"abcd"[..], 3).is_err());
+    }
+}
