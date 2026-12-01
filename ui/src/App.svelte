@@ -93,7 +93,11 @@
 
   onMount(() => {
     get('/api/me').then((u) => ((me = u), refresh())).catch(() => (me = null))
-    const t = setInterval(refresh, 4000) // ponytail: polling; cheap at one small JSON every few seconds
+    // ponytail: polling; cheap at one small JSON every few seconds. A slow server (busy disks) gets no second poll
+    // until the last one answered, so requests don't pile up.
+    let polling = false
+    const poll = () => !polling && ((polling = true), refresh().finally(() => (polling = false)))
+    const t = setInterval(poll, 4000)
     const onSystem = () => (theme = applyTheme()) // follows the system unless a theme was picked
     darkQuery.addEventListener('change', onSystem)
     return () => (clearInterval(t), darkQuery.removeEventListener('change', onSystem))
