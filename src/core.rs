@@ -28,36 +28,59 @@ pub fn id_of(s: &str) -> String {
 /// Blake2s-256 hex: stored session tokens and extract cache keys (unguessable, no collisions).
 pub fn digest(s: &str) -> String {
     use blake2::Digest;
-    blake2::Blake2s256::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    blake2::Blake2s256::digest(s.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// The data folder can't live inside the library: /lib would serve the index, sessions and moves.log.
 pub fn check_data_dir(root: &Path, data: &Path) -> Result<()> {
     fs::create_dir_all(data)?;
     if fs::canonicalize(data)?.starts_with(fs::canonicalize(root)?) {
-        anyhow::bail!("the data folder ({}) is inside the library ({}); put --data / CURATOR_DATA somewhere else", data.display(), root.display().to_string().trim_start_matches(r"\\?\"));
+        anyhow::bail!(
+            "the data folder ({}) is inside the library ({}); put --data / CURATOR_DATA somewhere else",
+            data.display(),
+            root.display().to_string().trim_start_matches(r"\\?\")
+        );
     }
     Ok(())
 }
 
 pub fn ext(p: &str) -> String {
-    Path::new(p).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+    Path::new(p)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
 }
 
 pub fn fname(p: &Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// Path relative to root with "/" separators, so the index is portable between Windows and Linux.
 pub fn rel(p: &Path, root: &Path) -> String {
     // trim: a network-share root (\\?\UNC\host\share) keeps its separator when stripped
-    p.strip_prefix(root).unwrap_or(p).to_string_lossy().replace('\\', "/").trim_start_matches('/').to_string()
+    p.strip_prefix(root)
+        .unwrap_or(p)
+        .to_string_lossy()
+        .replace('\\', "/")
+        .trim_start_matches('/')
+        .to_string()
 }
 
 /// Last dotted number run in a name: "Emerald AI v3.2.1" -> "3.2.1".
 pub fn version_from(name: &str) -> String {
-    let runs = name.split(|c: char| !c.is_ascii_digit() && c != '.').flat_map(|s| s.split(".."));
-    runs.map(|s| s.trim_matches('.')).filter(|s| s.contains('.')).last().unwrap_or("").into()
+    let runs = name
+        .split(|c: char| !c.is_ascii_digit() && c != '.')
+        .flat_map(|s| s.split(".."));
+    runs.map(|s| s.trim_matches('.'))
+        .filter(|s| s.contains('.'))
+        .last()
+        .unwrap_or("")
+        .into()
 }
 
 /// What a file is, by extension (file lists, search filters, guessing a category from contents).
@@ -77,7 +100,10 @@ pub fn kind_of(path: &str) -> &'static str {
 }
 
 fn mtime(m: &fs::Metadata) -> f64 {
-    m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs_f64())
+    m.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0.0, |d| d.as_secs_f64())
 }
 
 // ------------------------------------------------------------------ package readers
@@ -108,11 +134,16 @@ type Entry<'a> = tar::Entry<'a, flate2::read::GzDecoder<BufReader<File>>>;
 
 /// Stream a .unitypackage (tar.gz of <guid>/<leaf> entries): f(guid, leaf, entry) for each, until f returns true.
 fn each_entry(path: &Path, mut f: impl FnMut(String, &str, &mut Entry) -> Result<bool>) -> Result<()> {
-    let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(BufReader::with_capacity(1 << 20, File::open(path)?)));
+    let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(BufReader::with_capacity(
+        1 << 20,
+        File::open(path)?,
+    )));
     for e in ar.entries()? {
         let mut e = e?;
         let name = e.path()?.to_string_lossy().trim_start_matches("./").to_string();
-        let Some((guid, leaf)) = name.split_once('/') else { continue };
+        let Some((guid, leaf)) = name.split_once('/') else {
+            continue;
+        };
         if f(guid.to_string(), leaf, &mut e)? {
             break;
         }
@@ -124,7 +155,12 @@ fn each_entry(path: &Path, mut f: impl FnMut(String, &str, &mut Entry) -> Result
 fn pathname(e: &mut Entry) -> Result<String> {
     let mut b = Vec::new();
     e.take(4096).read_to_end(&mut b)?;
-    Ok(String::from_utf8_lossy(&b).lines().next().unwrap_or("").trim().to_string())
+    Ok(String::from_utf8_lossy(&b)
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string())
 }
 
 const PREVIEW_MAX: u64 = 8 << 20;
@@ -134,7 +170,11 @@ const ENTRY_MAX: u64 = 512 << 20; // one extracted file, and all data held back 
 fn read_capped(r: impl Read, max: u64) -> Result<Vec<u8>> {
     let mut b = Vec::new();
     r.take(max + 1).read_to_end(&mut b)?;
-    anyhow::ensure!(b.len() as u64 <= max, "a file inside the package is over {} MB", max >> 20);
+    anyhow::ensure!(
+        b.len() as u64 <= max,
+        "a file inside the package is over {} MB",
+        max >> 20
+    );
     Ok(b)
 }
 
@@ -161,7 +201,13 @@ pub fn unitypackage_files(path: &Path, previews: bool) -> Result<Vec<Inner>> {
     })?;
     Ok(paths
         .into_iter()
-        .filter_map(|(g, p)| Some(Inner { path: p, size: *sizes.get(&g)?, preview: prevs.remove(&g) }))
+        .filter_map(|(g, p)| {
+            Some(Inner {
+                path: p,
+                size: *sizes.get(&g)?,
+                preview: prevs.remove(&g),
+            })
+        })
         .collect())
 }
 
@@ -170,7 +216,8 @@ pub fn unitypackage_files(path: &Path, previews: bool) -> Result<Vec<Inner>> {
 pub fn extract(pkg: &Path, inner: &str) -> Result<Option<Vec<u8>>> {
     match ext(&pkg.to_string_lossy()).as_str() {
         "unitypackage" => {
-            let (mut names, mut pending, mut found): (HashMap<String, String>, HashMap<String, Vec<u8>>, _) = Default::default();
+            let (mut names, mut pending, mut found): (HashMap<String, String>, HashMap<String, Vec<u8>>, _) =
+                Default::default();
             let mut held_bytes = 0;
             each_entry(pkg, |guid, leaf, e| {
                 match leaf {
@@ -195,7 +242,11 @@ pub fn extract(pkg: &Path, inner: &str) -> Result<Option<Vec<u8>>> {
                             return Ok(true);
                         }
                         held_bytes += b.len();
-                        anyhow::ensure!(held_bytes as u64 <= ENTRY_MAX, "package holds over {} MB of files before their names", ENTRY_MAX >> 20);
+                        anyhow::ensure!(
+                            held_bytes as u64 <= ENTRY_MAX,
+                            "package holds over {} MB of files before their names",
+                            ENTRY_MAX >> 20
+                        );
                         pending.insert(guid, b);
                     }
                     _ => {}
@@ -215,8 +266,14 @@ pub fn extract(pkg: &Path, inner: &str) -> Result<Option<Vec<u8>>> {
 
 /// Unity guids are hex text; in binary files each byte stores its two hex digits low nibble first.
 fn guid_bytes(hex: &str) -> Vec<u8> {
-    let d: Vec<u8> = hex.bytes().filter_map(|c| (c as char).to_digit(16).map(|v| v as u8)).collect();
-    d.chunks(2).filter(|c| c.len() == 2).map(|c| (c[1] << 4) | c[0]).collect()
+    let d: Vec<u8> = hex
+        .bytes()
+        .filter_map(|c| (c as char).to_digit(16).map(|v| v as u8))
+        .collect();
+    d.chunks(2)
+        .filter(|c| c.len() == 2)
+        .map(|c| (c[1] << 4) | c[0])
+        .collect()
 }
 
 /// A texture in a format browsers can show: PNG/JPEG pass through, TGA/TIFF/BMP/PSD become PNG (max 2048 px).
@@ -227,14 +284,24 @@ pub fn browser_image(bytes: Vec<u8>, name: &str) -> Result<Vec<u8>> {
     }
     let img = if e == "psd" {
         // the psd crate allocates width x height up front: check the header first (height at 14, width at 18)
-        let dim = |at: usize| bytes.get(at..at + 4).map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+        let dim = |at: usize| {
+            bytes
+                .get(at..at + 4)
+                .map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+        };
         anyhow::ensure!(dim(14) <= 8192 && dim(18) <= 8192, "psd larger than 8192 px");
         let p = psd::Psd::from_bytes(&bytes).map_err(|e| anyhow::anyhow!("psd: {e}"))?;
-        image::RgbaImage::from_raw(p.width(), p.height(), p.rgba()).map(image::DynamicImage::ImageRgba8).ok_or_else(|| anyhow::anyhow!("psd size"))?
+        image::RgbaImage::from_raw(p.width(), p.height(), p.rgba())
+            .map(image::DynamicImage::ImageRgba8)
+            .ok_or_else(|| anyhow::anyhow!("psd size"))?
     } else {
         image::load_from_memory(&bytes)?
     };
-    let img = if img.width().max(img.height()) > 2048 { img.thumbnail(2048, 2048) } else { img };
+    let img = if img.width().max(img.height()) > 2048 {
+        img.thumbnail(2048, 2048)
+    } else {
+        img
+    };
     let mut out = std::io::Cursor::new(Vec::new());
     img.write_to(&mut out, image::ImageFormat::Png)?;
     Ok(out.into_inner())
@@ -245,7 +312,9 @@ pub fn browser_image(bytes: Vec<u8>, name: &str) -> Result<Vec<u8>> {
 /// their own name (Unity's "search by name" convention), plus a fallback named after the model file.
 /// Texture values are paths inside the package.
 pub fn package_materials(pkg: &Path, model: &str) -> Result<Value> {
-    let (mut paths, mut metas, mut assets): (HashMap<String, String>, HashMap<String, String>, HashMap<String, Vec<u8>>) = Default::default();
+    let mut paths: HashMap<String, String> = HashMap::new();
+    let mut metas: HashMap<String, String> = HashMap::new();
+    let mut assets: HashMap<String, Vec<u8>> = HashMap::new();
     each_entry(pkg, |guid, leaf, e| {
         let small = e.size() < 512 * 1024;
         match leaf {
@@ -272,7 +341,12 @@ pub fn package_materials(pkg: &Path, model: &str) -> Result<Value> {
     })?;
     let textures: Vec<(&String, &String)> = paths
         .iter()
-        .filter(|(_, p)| matches!(ext(p).as_str(), "png" | "jpg" | "jpeg" | "tga" | "tif" | "tiff" | "psd" | "bmp"))
+        .filter(|(_, p)| {
+            matches!(
+                ext(p).as_str(),
+                "png" | "jpg" | "jpeg" | "tga" | "tif" | "tiff" | "psd" | "bmp"
+            )
+        })
         .collect();
     let mat = |guid: &str| -> Option<Value> {
         let raw = assets.get(guid)?;
@@ -280,25 +354,37 @@ pub fn package_materials(pkg: &Path, model: &str) -> Result<Value> {
             // binary .mat (older Unity): it lists the files it references by their 16-byte guid, so find which
             // textures appear in it; names tell normal maps from the main texture.
             // ponytail: no property names here, so a material with several color textures gets the first one
-            let refs = |g: &str| { let gb = guid_bytes(g); gb.len() == 16 && raw.windows(16).any(|w| w == gb) };
+            let refs = |g: &str| {
+                let gb = guid_bytes(g);
+                gb.len() == 16 && raw.windows(16).any(|w| w == gb)
+            };
             let hits: Vec<&String> = textures.iter().filter(|(g, _)| refs(g)).map(|(_, p)| *p).collect();
             let normal = |p: &str| {
                 let n = fname(Path::new(p)).to_lowercase();
                 ["normal", "_nrm", "_n.", "bump", "_nm."].iter().any(|k| n.contains(k))
             };
-            return Some(json!({"color": null, "map": hits.iter().find(|p| !normal(p)), "normal": hits.iter().find(|p| normal(p))}));
+            return Some(
+                json!({"color": null, "map": hits.iter().find(|p| !normal(p)), "normal": hits.iter().find(|p| normal(p))}),
+            );
         };
         let (mut tex, mut key, mut color) = (HashMap::new(), String::new(), None);
         for l in y.lines().map(str::trim) {
             if let Some(k) = l.strip_prefix("- ").and_then(|k| k.strip_suffix(':')) {
                 key = k.to_string();
             } else if l.starts_with("m_Texture:") && !l.contains("fileID: 0") {
-                if let Some(g) = l.split("guid: ").nth(1).map(|g| g.trim_end_matches(|c: char| !c.is_ascii_hexdigit())) {
+                if let Some(g) = l
+                    .split("guid: ")
+                    .nth(1)
+                    .map(|g| g.trim_end_matches(|c: char| !c.is_ascii_hexdigit()))
+                {
                     tex.insert(key.clone(), g.chars().take(32).collect::<String>());
                 }
             } else if let Some((k, rgba)) = l.strip_prefix("- ").and_then(|x| x.split_once(": {r: ")) {
                 if color.is_none() && matches!(k, "_BaseColor" | "_Color" | "_Tint" | "_MainColor") {
-                    let n: Vec<f64> = rgba.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == 'e')).filter_map(|x| x.parse().ok()).collect();
+                    let n: Vec<f64> = rgba
+                        .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == 'e'))
+                        .filter_map(|x| x.parse().ok())
+                        .collect();
                     color = Some(n);
                 }
             }
@@ -310,7 +396,12 @@ pub fn package_materials(pkg: &Path, model: &str) -> Result<Value> {
             "normal": pick(&["_BumpMap", "_NormalMap", "_Normal"]),
         }))
     };
-    let stem = |p: &str| Path::new(p).file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let stem = |p: &str| {
+        Path::new(p)
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    };
     let mut out = serde_json::Map::new();
     for (g, p) in paths.iter().filter(|(_, p)| p.to_lowercase().ends_with(".mat")) {
         if let Some(m) = mat(g) {
@@ -340,8 +431,14 @@ pub fn package_materials(pkg: &Path, model: &str) -> Result<Value> {
     let beside = format!("{}/materials/", model.rsplit_once('/').map_or("", |x| x.0)).to_lowercase();
     let is_mat = |p: &&String| p.to_lowercase().ends_with(".mat");
     let fallback = [
-        paths.iter().filter(|(_, p)| is_mat(p) && !ms.is_empty() && stem(p).contains(&ms)).find_map(|(g, _)| mat(g).filter(|m| !m["map"].is_null())),
-        paths.iter().filter(|(_, p)| is_mat(p) && p.to_lowercase().starts_with(&beside)).find_map(|(g, _)| mat(g).filter(|m| !m["map"].is_null())),
+        paths
+            .iter()
+            .filter(|(_, p)| is_mat(p) && !ms.is_empty() && stem(p).contains(&ms))
+            .find_map(|(g, _)| mat(g).filter(|m| !m["map"].is_null())),
+        paths
+            .iter()
+            .filter(|(_, p)| is_mat(p) && p.to_lowercase().starts_with(&beside))
+            .find_map(|(g, _)| mat(g).filter(|m| !m["map"].is_null())),
     ]
     .into_iter()
     .flatten()
@@ -359,7 +456,11 @@ pub fn package_files(path: &Path, previews: bool) -> Result<Vec<Inner>> {
             for i in 0..z.len() {
                 let f = z.by_index_raw(i)?;
                 if !f.is_dir() {
-                    out.push(Inner { path: f.name().to_string(), size: f.size(), preview: None });
+                    out.push(Inner {
+                        path: f.name()?.into_owned(),
+                        size: f.size(),
+                        preview: None,
+                    });
                 }
             }
             Ok(out)
@@ -398,7 +499,11 @@ pub fn walk_files(d: &Path, root: &Path) -> Vec<Stat> {
             if m.is_dir() {
                 stack.push(e.path());
             } else if m.is_file() {
-                out.push(Stat { path: rel(&e.path(), root), size: m.len(), mtime: mtime(&m) });
+                out.push(Stat {
+                    path: rel(&e.path(), root),
+                    size: m.len(),
+                    mtime: mtime(&m),
+                });
             }
         }
     }
@@ -411,7 +516,11 @@ pub fn walk_files(d: &Path, root: &Path) -> Vec<Stat> {
 /// containers (_Duplicates is skipped).
 pub fn classify(root: &Path, start: Option<&Path>, inbox: &str) -> Vec<Found> {
     let start = start.unwrap_or(root).to_path_buf();
-    let cats0: Vec<String> = if start == root { vec![] } else { rel(&start, root).split('/').map(String::from).collect() };
+    let cats0: Vec<String> = if start == root {
+        vec![]
+    } else {
+        rel(&start, root).split('/').map(String::from).collect()
+    };
     let (mut out, mut stack) = (Vec::new(), vec![(start.clone(), cats0)]);
     while let Some((d, cats)) = stack.pop() {
         if d != root && SKIP_DIRS.contains(&fname(&d).as_str()) {
@@ -441,14 +550,21 @@ pub fn classify(root: &Path, start: Option<&Path>, inbox: &str) -> Vec<Found> {
             for f in files.iter().filter(|f| is(&fname(f).to_lowercase(), PKG_EXT)) {
                 let Ok(m) = f.metadata() else { continue };
                 let r = rel(f, root);
-                let name = Path::new(&r).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                let name = Path::new(&r)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 out.push(Found {
                     id: id_of(&r),
                     kind: "package",
                     name,
                     category: cats.clone(),
                     images: vec![],
-                    packages: vec![Stat { path: r.clone(), size: m.len(), mtime: mtime(&m) }],
+                    packages: vec![Stat {
+                        path: r.clone(),
+                        size: m.len(),
+                        mtime: mtime(&m),
+                    }],
                     loose: vec![],
                     path: r,
                 });
@@ -461,7 +577,8 @@ pub fn classify(root: &Path, start: Option<&Path>, inbox: &str) -> Vec<Found> {
             continue;
         }
         let r = rel(&d, root);
-        let (packages, loose): (Vec<Stat>, Vec<Stat>) = walk_files(&d, root).into_iter().partition(|f| is(&f.path, PKG_EXT));
+        let (packages, loose): (Vec<Stat>, Vec<Stat>) =
+            walk_files(&d, root).into_iter().partition(|f| is(&f.path, PKG_EXT));
         let mut images: Vec<String> = loose
             .iter()
             .filter(|f| is(&f.path.to_lowercase(), IMG_EXT) && Path::new(&f.path).parent() == Some(Path::new(&r)))
@@ -547,11 +664,15 @@ pub fn set_state(db: &Connection, k: &str, v: impl ToString) -> Result<()> {
 }
 
 pub fn get_state(db: &Connection, k: &str) -> Option<String> {
-    db.query_row("select value from state where key=?", [k], |r| r.get(0)).ok()
+    db.query_row("select value from state where key=?", [k], |r| r.get(0))
+        .ok()
 }
 
 fn drop_files(db: &Connection, pkg: &str) -> Result<()> {
-    db.execute("delete from files_fts where rowid in (select id from files where pkg=?)", [pkg])?;
+    db.execute(
+        "delete from files_fts where rowid in (select id from files where pkg=?)",
+        [pkg],
+    )?;
     db.execute("delete from files where pkg=?", [pkg])?;
     Ok(())
 }
@@ -565,10 +686,24 @@ struct Indexed {
 
 fn index_one(root: &Path, s: &Stat) -> Indexed {
     let full = root.join(&s.path);
-    let meta = if ext(&s.path) == "unitypackage" { store_meta(&full) } else { None };
+    let meta = if ext(&s.path) == "unitypackage" {
+        store_meta(&full)
+    } else {
+        None
+    };
     match package_files(&full, true) {
-        Ok(files) => Indexed { stat: s.clone(), meta, files, error: None },
-        Err(e) => Indexed { stat: s.clone(), meta, files: vec![], error: Some(e.to_string()) },
+        Ok(files) => Indexed {
+            stat: s.clone(),
+            meta,
+            files,
+            error: None,
+        },
+        Err(e) => Indexed {
+            stat: s.clone(),
+            meta,
+            files: vec![],
+            error: Some(e.to_string()),
+        },
     }
 }
 
@@ -609,8 +744,11 @@ pub fn scan(root: &Path, data: &Path, workers: usize, inbox: &str, by: &str) -> 
     set_state(&db, "scan_total", 0)?;
     set_state(&db, "scan_done", 0)?;
     let mut found = classify(root, None, inbox);
-    let pkgs: HashMap<String, Stat> =
-        found.iter().flat_map(|a| a.packages.iter().cloned()).map(|p| (p.path.clone(), p)).collect();
+    let pkgs: HashMap<String, Stat> = found
+        .iter()
+        .flat_map(|a| a.packages.iter().cloned())
+        .map(|p| (p.path.clone(), p))
+        .collect();
     let mut known: HashMap<String, (u64, f64)> = db
         .prepare("select path,size,mtime from packages")?
         .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
@@ -643,8 +781,17 @@ pub fn scan(root: &Path, data: &Path, workers: usize, inbox: &str, by: &str) -> 
 
     rebuild_assets(&db, &found)?; // browsable right away; package details fill in as indexing proceeds
     set_state(&db, "scan_phase", "packages")?;
-    let todo: Vec<Stat> = pkgs.values().filter(|p| known.get(&p.path) != Some(&(p.size, p.mtime))).cloned().collect();
-    println!("{} assets, {} packages: {} to index, {moved} moved, {removed} removed", found.len(), pkgs.len(), todo.len());
+    let todo: Vec<Stat> = pkgs
+        .values()
+        .filter(|p| known.get(&p.path) != Some(&(p.size, p.mtime)))
+        .cloned()
+        .collect();
+    println!(
+        "{} assets, {} packages: {} to index, {moved} moved, {removed} removed",
+        found.len(),
+        pkgs.len(),
+        todo.len()
+    );
     set_state(&db, "scan_total", todo.len())?;
 
     let queue = Mutex::new(todo.iter());
@@ -654,7 +801,10 @@ pub fn scan(root: &Path, data: &Path, workers: usize, inbox: &str, by: &str) -> 
             let tx = tx.clone();
             let queue = &queue;
             s.spawn(move || {
-                while let Some(p) = { let n = queue.lock().unwrap().next(); n } {
+                while let Some(p) = {
+                    let n = queue.lock().unwrap().next();
+                    n
+                } {
                     if tx.send(index_one(root, p)).is_err() {
                         break;
                     }
@@ -675,11 +825,24 @@ pub fn scan(root: &Path, data: &Path, workers: usize, inbox: &str, by: &str) -> 
             }
             t.execute(
                 "insert or replace into packages values(?,?,?,?,?,?)",
-                params![ix.stat.path, ix.stat.size, ix.stat.mtime, ix.meta.as_ref().map(Value::to_string), ix.error, ix.files.len()],
+                params![
+                    ix.stat.path,
+                    ix.stat.size,
+                    ix.stat.mtime,
+                    ix.meta.as_ref().map(Value::to_string),
+                    ix.error,
+                    ix.files.len()
+                ],
             )?;
             set_state(&t, "scan_done", i + 1)?;
             t.commit()?;
-            println!("[{}/{}] {}{}", i + 1, todo.len(), ix.stat.path, ix.error.map(|e| format!("  ERROR {e}")).unwrap_or_default());
+            println!(
+                "[{}/{}] {}{}",
+                i + 1,
+                todo.len(),
+                ix.stat.path,
+                ix.error.map(|e| format!("  ERROR {e}")).unwrap_or_default()
+            );
         }
         Ok(())
     })?;
@@ -692,7 +855,9 @@ pub fn scan(root: &Path, data: &Path, workers: usize, inbox: &str, by: &str) -> 
 }
 
 pub fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 /// Assets are cheap to rebuild from the walk + package table, so every scan rewrites them.
@@ -701,7 +866,10 @@ fn rebuild_assets(db: &Connection, found: &[Found]) -> Result<()> {
         .prepare("select path,meta,error,nfiles from packages")?
         .query_map([], |r| {
             let m: Option<String> = r.get(1)?;
-            Ok((r.get(0)?, (m.and_then(|m| serde_json::from_str(&m).ok()), r.get(2)?, r.get(3)?)))
+            Ok((
+                r.get(0)?,
+                (m.and_then(|m| serde_json::from_str(&m).ok()), r.get(2)?, r.get(3)?),
+            ))
         })?
         .collect::<Result<_, _>>()?;
     let t = db.unchecked_transaction()?;
@@ -716,7 +884,15 @@ fn rebuild_assets(db: &Connection, found: &[Found]) -> Result<()> {
                     .as_ref()
                     .and_then(|m| m["version"].as_str().map(String::from))
                     .unwrap_or_else(|| version_from(&fname(Path::new(&s.path))));
-                Package { path: s.path.clone(), size: s.size, mtime: s.mtime, store, error, nfiles, version }
+                Package {
+                    path: s.path.clone(),
+                    size: s.size,
+                    mtime: s.mtime,
+                    store,
+                    error,
+                    nfiles,
+                    version,
+                }
             })
             .collect();
         packages.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
@@ -742,13 +918,23 @@ fn rebuild_assets(db: &Connection, found: &[Found]) -> Result<()> {
             category: f.category.clone(),
             images,
             size: packages.iter().map(|p| p.size).sum::<u64>() + f.loose.iter().map(|l| l.size).sum::<u64>(),
-            mtime: packages.iter().map(|p| p.mtime).chain(f.loose.iter().map(|l| l.mtime)).fold(0.0, f64::max),
-            version: packages.first().map(|p| p.version.clone()).unwrap_or_else(|| version_from(&f.name)),
+            mtime: packages
+                .iter()
+                .map(|p| p.mtime)
+                .chain(f.loose.iter().map(|l| l.mtime))
+                .fold(0.0, f64::max),
+            version: packages
+                .first()
+                .map(|p| p.version.clone())
+                .unwrap_or_else(|| version_from(&f.name)),
             thumb,
             latest,
             packages,
         };
-        t.execute("insert into assets values(?,?)", params![a.id, serde_json::to_string(&a)?])?;
+        t.execute(
+            "insert into assets values(?,?)",
+            params![a.id, serde_json::to_string(&a)?],
+        )?;
         let mut ins = t.prepare_cached("insert into loose values(?,?,?)")?;
         for l in &f.loose {
             ins.execute(params![a.id, l.path, l.size])?;
@@ -761,15 +947,29 @@ fn rebuild_assets(db: &Connection, found: &[Found]) -> Result<()> {
 /// The store's newest version vs. the newest package here, compared by the store's version ids (they only grow),
 /// falling back to version names when a package has no id.
 fn latest_for(db: &Connection, packages: &[Package]) -> Option<Value> {
-    let (id, meta) = packages.iter().find_map(|p| Some((crate::organize::store_id(p.store.as_ref()?)?, p.store.as_ref()?)))?;
-    let latest: String = db.query_row("select latest from store_cats where id=? and latest is not null", [&id], |r| r.get(0)).ok()?;
+    let (id, meta) = packages
+        .iter()
+        .find_map(|p| Some((crate::organize::store_id(p.store.as_ref()?)?, p.store.as_ref()?)))?;
+    let latest: String = db
+        .query_row(
+            "select latest from store_cats where id=? and latest is not null",
+            [&id],
+            |r| r.get(0),
+        )
+        .ok()?;
     let mut latest: Value = serde_json::from_str(&latest).ok()?;
     latest["name"].as_str()?; // "{}": the store page had no version (removed product or layout change)
     let num = |v: &Value| v.as_str().and_then(|s| s.parse::<u64>().ok()).or(v.as_u64());
-    let ours = packages.iter().filter_map(|p| num(&p.store.as_ref()?["version_id"])).max();
+    let ours = packages
+        .iter()
+        .filter_map(|p| num(&p.store.as_ref()?["version_id"]))
+        .max();
     let newer = match (num(&latest["id"]), ours) {
         (Some(l), Some(o)) => l > o,
-        _ => version_lt(meta["version"].as_str().unwrap_or(""), latest["name"].as_str().unwrap_or("")),
+        _ => version_lt(
+            meta["version"].as_str().unwrap_or(""),
+            latest["name"].as_str().unwrap_or(""),
+        ),
     };
     latest["newer"] = Value::Bool(newer);
     Some(latest)
@@ -777,7 +977,12 @@ fn latest_for(db: &Connection, packages: &[Package]) -> Option<Value> {
 
 /// "1.2.10" < "1.10": compares the numbers in each version name in order.
 pub fn version_lt(a: &str, b: &str) -> bool {
-    let nums = |s: &str| s.split(|c: char| !c.is_ascii_digit()).filter(|x| !x.is_empty()).map(|x| x.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    let nums = |s: &str| {
+        s.split(|c: char| !c.is_ascii_digit())
+            .filter(|x| !x.is_empty())
+            .map(|x| x.parse::<u64>().unwrap_or(0))
+            .collect::<Vec<_>>()
+    };
     !a.is_empty() && !b.is_empty() && nums(a) < nums(b)
 }
 
@@ -787,7 +992,10 @@ pub fn refresh_latest(db: &Connection) -> Result<()> {
     let t = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
     for mut a in load_assets(&t)? {
         a.latest = latest_for(&t, &a.packages);
-        t.execute("update assets set json=? where id=?", params![serde_json::to_string(&a)?, a.id])?;
+        t.execute(
+            "update assets set json=? where id=?",
+            params![serde_json::to_string(&a)?, a.id],
+        )?;
     }
     t.commit()?;
     Ok(())

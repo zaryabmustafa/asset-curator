@@ -48,8 +48,19 @@ pub const MIN_PASSWORD: usize = 8;
 /// Example passwords (docs, compose files, the usual guesses): Curator won't start with one as the admin's.
 pub fn is_placeholder_password(p: &str) -> bool {
     const LIST: &[&str] = &[
-        "change-me-please", "changeme", "change-me", "password", "password1", "admin", "administrator",
-        "12345678", "123456789", "qwerty123", "letmein123", "curator", "curator123",
+        "change-me-please",
+        "changeme",
+        "change-me",
+        "password",
+        "password1",
+        "admin",
+        "administrator",
+        "12345678",
+        "123456789",
+        "qwerty123",
+        "letmein123",
+        "curator",
+        "curator123",
     ];
     LIST.iter().any(|x| x.eq_ignore_ascii_case(p.trim()))
 }
@@ -66,7 +77,10 @@ pub fn schema(db: &Connection) -> Result<()> {
 
 fn hash(password: &str) -> Result<String> {
     let salt = SaltString::generate(&mut OsRng);
-    Ok(Argon2::default().hash_password(password.as_bytes(), &salt).map_err(|e| anyhow!("{e}"))?.to_string())
+    Ok(Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map_err(|e| anyhow!("{e}"))?
+        .to_string())
 }
 
 fn verify(password: &str, stored: &str) -> bool {
@@ -77,9 +91,14 @@ fn verify(password: &str, stored: &str) -> bool {
 /// The environment is the only source of that account: a previous one (CURATOR_ADMIN_USER renamed) is removed.
 pub fn ensure_admin(db: &Connection, name: &str, password: &str) -> Result<()> {
     check_name(name)?;
-    db.execute("delete from sessions where name in (select name from users where env=1 and name<>?1)", [name])?;
+    db.execute(
+        "delete from sessions where name in (select name from users where env=1 and name<>?1)",
+        [name],
+    )?;
     db.execute("delete from users where env=1 and name<>?1", [name])?;
-    let stored: Option<String> = db.query_row("select hash from users where name=?", [name], |r| r.get(0)).optional()?;
+    let stored: Option<String> = db
+        .query_row("select hash from users where name=?", [name], |r| r.get(0))
+        .optional()?;
     if stored.is_some_and(|h| !verify(password, &h)) {
         db.execute("delete from sessions where name=?", [name])?; // a new password signs the admin out everywhere
     }
@@ -94,7 +113,9 @@ pub fn ensure_admin(db: &Connection, name: &str, password: &str) -> Result<()> {
 /// A new session token for a correct name and password.
 pub fn login(db: &Connection, name: &str, password: &str) -> Result<Option<(String, User)>> {
     let row: Option<(String, String, String)> = db
-        .query_row("select name,hash,role from users where name=?", [name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .query_row("select name,hash,role from users where name=?", [name], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
         .optional()?;
     let Some((name, stored, role)) = row else {
         let _ = hash(password); // same work as a real check, so timing doesn't reveal which names exist
@@ -108,8 +129,17 @@ pub fn login(db: &Connection, name: &str, password: &str) -> Result<Option<(Stri
     let token: String = b.iter().map(|x| format!("{x:02x}")).collect();
     let now = now_ms() as f64;
     db.execute("delete from sessions where expires < ?", [now])?;
-    db.execute("insert into sessions values(?,?,?)", params![digest(&token), name, now + SESSION_MS])?;
-    Ok(Some((token, User { name, role: Role::parse(&role).unwrap_or(Role::Viewer) })))
+    db.execute(
+        "insert into sessions values(?,?,?)",
+        params![digest(&token), name, now + SESSION_MS],
+    )?;
+    Ok(Some((
+        token,
+        User {
+            name,
+            role: Role::parse(&role).unwrap_or(Role::Viewer),
+        },
+    )))
 }
 
 /// The signed-in user for a session token. Roles are read live, so changes apply immediately.
@@ -117,7 +147,12 @@ pub fn session(db: &Connection, token: &str) -> Option<User> {
     db.query_row(
         "select u.name,u.role from sessions s join users u on u.name=s.name where s.token=? and s.expires>?",
         params![digest(token), now_ms() as f64],
-        |r| Ok(User { name: r.get(0)?, role: Role::parse(&r.get::<_, String>(1)?).unwrap_or(Role::Viewer) }),
+        |r| {
+            Ok(User {
+                name: r.get(0)?,
+                role: Role::parse(&r.get::<_, String>(1)?).unwrap_or(Role::Viewer),
+            })
+        },
     )
     .ok()
 }
@@ -143,7 +178,8 @@ fn check_name(name: &str) -> Result<()> {
 }
 
 fn is_env(db: &Connection, name: &str) -> bool {
-    db.query_row("select env from users where name=?", [name], |r| r.get::<_, i64>(0)).is_ok_and(|e| e == 1)
+    db.query_row("select env from users where name=?", [name], |r| r.get::<_, i64>(0))
+        .is_ok_and(|e| e == 1)
 }
 
 /// Create a user, or change an existing one's role and/or password. The environment's admin is managed there.
@@ -189,6 +225,9 @@ pub fn change_password(db: &Connection, name: &str, old: &str, new: &str, keep: 
         bail!("passwords need at least {MIN_PASSWORD} characters");
     }
     db.execute("update users set hash=? where name=?", params![hash(new)?, name])?;
-    db.execute("delete from sessions where name=? and token<>?", params![name, digest(keep)])?;
+    db.execute(
+        "delete from sessions where name=? and token<>?",
+        params![name, digest(keep)],
+    )?;
     Ok(())
 }
