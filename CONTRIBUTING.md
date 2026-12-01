@@ -48,6 +48,27 @@ cargo test
 
 Tests build fake packages in temporary folders; they need no network and no real library.
 
+## CI and releases
+
+Every push to `main` and every pull request runs [`ci.yml`](.github/workflows/ci.yml). To run the same checks
+locally before you push:
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+cargo deny check                       # cargo install cargo-deny
+(cd ui && npm ci && npm run build && npm audit --omit=dev --audit-level=high)
+```
+
+The Rust version is pinned in `rust-toolchain.toml`; rustup installs it on first use. Lint and tests don't need the
+UI built (it's embedded only in release builds).
+
+To release, push a version tag: `git tag v0.2.0 && git push origin v0.2.0`. [`release.yml`](.github/workflows/release.yml)
+then publishes binaries for Linux (static, x86_64 and arm64), Windows and macOS on a GitHub Release with
+`SHA256SUMS`, and a multi-arch image at `ghcr.io/zaryabmustafa/asset-curator`. Check an artifact with
+`gh attestation verify <file> --repo zaryabmustafa/asset-curator`.
+
 ## Code style
 
 - Small and boring. Prefer the standard library and the dependencies already in `Cargo.toml` and

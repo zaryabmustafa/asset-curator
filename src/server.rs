@@ -47,12 +47,17 @@ type S = State<Arc<App>>;
 
 #[derive(rust_embed::RustEmbed)]
 #[folder = "ui/dist"]
+#[allow_missing = true] // lint and test builds don't need the UI; releases build it first (Dockerfile, release.yml)
 struct Ui;
 
 pub struct E(anyhow::Error);
 impl IntoResponse for E {
     fn into_response(self) -> Response {
-        (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": self.0.to_string()}))).into_response()
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": self.0.to_string()})),
+        )
+            .into_response()
     }
 }
 impl<T: Into<anyhow::Error>> From<T> for E {
@@ -74,7 +79,12 @@ pub fn run(cfg: Config, host: &str, port: u16) -> Result<()> {
         auth::ensure_admin(&db, name, password)?;
     }
     let lib = ServeDir::new(&cfg.root);
-    let app = Arc::new(App { cfg, job: Mutex::new(None), argon: tokio::sync::Semaphore::new(4), fails: Mutex::default() });
+    let app = Arc::new(App {
+        cfg,
+        job: Mutex::new(None),
+        argon: tokio::sync::Semaphore::new(4),
+        fails: Mutex::default(),
+    });
     let admin = Router::new()
         .route("/api/plan", post(plan_start).delete(plan_discard))
         .route("/api/plan/apply", post(plan_apply))
@@ -84,12 +94,18 @@ pub fn run(cfg: Config, host: &str, port: u16) -> Result<()> {
         .route("/api/store/recheck-all", post(store_recheck_all))
         .route("/api/users", get(users_list).post(users_save))
         .route("/api/users/{name}", axum::routing::delete(users_delete))
-        .route_layer(middleware::from_fn_with_state(app.clone(), |State(a): S, r: Request, n: Next| gate(a, r, n, Role::Admin)));
+        .route_layer(middleware::from_fn_with_state(
+            app.clone(),
+            |State(a): S, r: Request, n: Next| gate(a, r, n, Role::Admin),
+        ));
     let editor = Router::new()
         .route("/api/inbox/apply", post(inbox_apply))
         .route("/api/file", post(file_to))
         .route("/api/asset/{id}/recheck", post(asset_recheck))
-        .route_layer(middleware::from_fn_with_state(app.clone(), |State(a): S, r: Request, n: Next| gate(a, r, n, Role::Editor)));
+        .route_layer(middleware::from_fn_with_state(
+            app.clone(),
+            |State(a): S, r: Request, n: Next| gate(a, r, n, Role::Editor),
+        ));
     let need_viewer = |State(a): S, r: Request, n: Next| gate(a, r, n, Role::Viewer);
     let lib_files = Router::new()
         .nest_service("/lib", lib)
@@ -135,9 +151,16 @@ pub fn run(cfg: Config, host: &str, port: u16) -> Result<()> {
 /// sign-in only requests addressed to this machine are served (DNS rebinding). `hosts`: the Host header, then
 /// X-Forwarded-Host if a reverse proxy rewrote Host.
 pub fn request_ok(read_only: bool, origin: Option<&str>, hosts: &[&str], local: bool) -> bool {
-    let same_origin = origin.is_none_or(|o| o.split_once("://").is_some_and(|(_, o)| hosts.iter().any(|h| h.eq_ignore_ascii_case(o))));
+    let same_origin = origin.is_none_or(|o| {
+        o.split_once("://")
+            .is_some_and(|(_, o)| hosts.iter().any(|h| h.eq_ignore_ascii_case(o)))
+    });
     let this_machine = hosts.first().is_some_and(|h| {
-        let name = if h.starts_with('[') { h.split_inclusive(']').next().unwrap_or(h) } else { h.split(':').next().unwrap_or(h) };
+        let name = if h.starts_with('[') {
+            h.split_inclusive(']').next().unwrap_or(h)
+        } else {
+            h.split(':').next().unwrap_or(h)
+        };
         matches!(name.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "[::1]")
     });
     (read_only || same_origin) && (!local || this_machine)
@@ -147,10 +170,19 @@ async fn request_guard(State(a): S, req: Request, next: Next) -> Response {
     let ok = {
         let h = |k: &str| req.headers().get(k).and_then(|v| v.to_str().ok());
         let hosts: Vec<&str> = [h("host"), h("x-forwarded-host")].into_iter().flatten().collect();
-        request_ok(matches!(*req.method(), Method::GET | Method::HEAD), h("origin"), &hosts, a.cfg.admin.is_none())
+        request_ok(
+            matches!(*req.method(), Method::GET | Method::HEAD),
+            h("origin"),
+            &hosts,
+            a.cfg.admin.is_none(),
+        )
     };
     if !ok {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": "request from another site refused"}))).into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "request from another site refused"})),
+        )
+            .into_response();
     }
     next.run(req).await
 }
@@ -160,21 +192,32 @@ async fn request_guard(State(a): S, req: Request, next: Next) -> Response {
 pub fn lib_inline(content_type: &str) -> bool {
     let ct = content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     ct.starts_with("audio/")
-        || matches!(ct.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp" | "image/x-tga" | "image/tiff")
+        || matches!(
+            ct.as_str(),
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp" | "image/x-tga" | "image/tiff"
+        )
 }
 
 /// /lib: 404 for paths that leave the library (through a symlink too); never sniffed, sandboxed, and only images
 /// and audio inline.
 async fn lib_guard(State(a): S, req: Request, next: Next) -> Response {
     let p = req.uri().path();
-    let rel = percent_encoding::percent_decode_str(p.strip_prefix("/lib").unwrap_or(p).trim_start_matches('/')).decode_utf8_lossy().into_owned();
+    let rel = percent_encoding::percent_decode_str(p.strip_prefix("/lib").unwrap_or(p).trim_start_matches('/'))
+        .decode_utf8_lossy()
+        .into_owned();
     let root = a.cfg.root.clone();
-    if !blocking(move || Ok(under(&root, &rel).is_some())).await.unwrap_or(false) {
+    if !blocking(move || Ok(under(&root, &rel).is_some()))
+        .await
+        .unwrap_or(false)
+    {
         return StatusCode::NOT_FOUND.into_response();
     }
     let mut res = next.run(req).await;
     let h = res.headers_mut();
-    let inline = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(lib_inline);
+    let inline = h
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(lib_inline);
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox"));
     if !inline {
@@ -188,16 +231,24 @@ async fn lib_guard(State(a): S, req: Request, next: Next) -> Response {
 const COOKIE: &str = "curator_session";
 
 fn session_token(req_headers: &axum::http::HeaderMap) -> Option<String> {
-    req_headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|c| {
-        let (k, v) = c.trim().split_once('=')?;
-        (k == COOKIE).then(|| v.to_string())
-    })
+    req_headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|c| {
+            let (k, v) = c.trim().split_once('=')?;
+            (k == COOKIE).then(|| v.to_string())
+        })
 }
 
 /// Who is asking: the session's user, or with no admin configured (serving this machine only), a local admin.
 fn current_user(a: &App, headers: &axum::http::HeaderMap) -> Option<User> {
     if a.cfg.admin.is_none() {
-        return Some(User { name: "local".into(), role: Role::Admin });
+        return Some(User {
+            name: "local".into(),
+            role: Role::Admin,
+        });
     }
     auth::session(&db(a).ok()?, &session_token(headers)?)
 }
@@ -205,10 +256,17 @@ fn current_user(a: &App, headers: &axum::http::HeaderMap) -> Option<User> {
 async fn gate(a: Arc<App>, mut req: Request, next: Next, min: Role) -> Response {
     let a2 = a.clone();
     let headers = req.headers().clone();
-    let user = tokio::task::spawn_blocking(move || current_user(&a2, &headers)).await.ok().flatten();
+    let user = tokio::task::spawn_blocking(move || current_user(&a2, &headers))
+        .await
+        .ok()
+        .flatten();
     match user {
         None => (StatusCode::UNAUTHORIZED, Json(json!({"error": "sign in first"}))).into_response(),
-        Some(u) if u.role < min => (StatusCode::FORBIDDEN, Json(json!({"error": "your role can't do this; ask an admin"}))).into_response(),
+        Some(u) if u.role < min => (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "your role can't do this; ask an admin"})),
+        )
+            .into_response(),
         Some(u) => {
             req.extensions_mut().insert(u);
             next.run(req).await
@@ -240,14 +298,24 @@ pub fn one_more_failure(fails: Option<(u32, u64)>, now: u64) -> (u32, u64) {
     }
 }
 
-async fn login(State(a): S, ConnectInfo(addr): ConnectInfo<SocketAddr>, headers: axum::http::HeaderMap, Json(b): Json<LoginB>) -> Result<Response, E> {
+async fn login(
+    State(a): S,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: axum::http::HeaderMap,
+    Json(b): Json<LoginB>,
+) -> Result<Response, E> {
     let ip = addr.ip();
     if let Some(m) = locked_minutes(a.fails.lock().unwrap().get(&ip).copied(), now_ms()) {
-        let error = format!("too many failed sign-ins, try again in {m} minute{}", if m == 1 { "" } else { "s" });
+        let error = format!(
+            "too many failed sign-ins, try again in {m} minute{}",
+            if m == 1 { "" } else { "s" }
+        );
         return Ok((StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": error}))).into_response());
     }
     // behind an HTTPS reverse proxy the browser must only send the cookie over HTTPS
-    let secure = headers.get("x-forwarded-proto").is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"https"));
+    let secure = headers
+        .get("x-forwarded-proto")
+        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"https"));
     let found = {
         let _turn = a.argon.acquire().await?;
         let app = a.clone();
@@ -256,7 +324,11 @@ async fn login(State(a): S, ConnectInfo(addr): ConnectInfo<SocketAddr>, headers:
     Ok(match found {
         Some((token, user)) => {
             a.fails.lock().unwrap().remove(&ip);
-            let cookie = format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{}", 30 * 86_400, if secure { "; Secure" } else { "" });
+            let cookie = format!(
+                "{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{}",
+                30 * 86_400,
+                if secure { "; Secure" } else { "" }
+            );
             ([(header::SET_COOKIE, cookie)], Json(me_json(&a, &user))).into_response()
         }
         None => {
@@ -268,7 +340,11 @@ async fn login(State(a): S, ConnectInfo(addr): ConnectInfo<SocketAddr>, headers:
                 f.insert(ip, n);
             }
             tokio::time::sleep(std::time::Duration::from_secs(1)).await; // slows down password guessing
-            (StatusCode::UNAUTHORIZED, Json(json!({"error": "wrong name or password"}))).into_response()
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"error": "wrong name or password"})),
+            )
+                .into_response()
         }
     })
 }
@@ -284,8 +360,16 @@ async fn logout(State(a): S, headers: axum::http::HeaderMap) -> Result<Response,
 /// `env`: this is the admin from CURATOR_ADMIN_USER, whose password lives in the environment.
 /// `display`: the name to show, CURATOR_ADMIN_NAME for that admin, else the sign-in name.
 fn me_json(a: &App, u: &auth::User) -> Value {
-    let env = a.cfg.admin.as_ref().is_some_and(|(n, _)| n.eq_ignore_ascii_case(&u.name));
-    let display = if env { a.cfg.admin_name.as_deref().map(str::trim).filter(|n| !n.is_empty()) } else { None };
+    let env = a
+        .cfg
+        .admin
+        .as_ref()
+        .is_some_and(|(n, _)| n.eq_ignore_ascii_case(&u.name));
+    let display = if env {
+        a.cfg.admin_name.as_deref().map(str::trim).filter(|n| !n.is_empty())
+    } else {
+        None
+    };
     json!({"name": u.name, "display": display.unwrap_or(&u.name), "role": u.role, "signin": a.cfg.admin.is_some(), "env": env})
 }
 
@@ -312,7 +396,15 @@ struct UserB {
 
 async fn users_save(State(a): S, Json(b): Json<UserB>) -> R {
     let role = Role::parse(&b.role).ok_or_else(|| anyhow::anyhow!("role must be viewer, editor or admin"))?;
-    blocking(move || auth::upsert(&db(&a)?, b.name.trim(), b.password.as_deref().filter(|p| !p.is_empty()), role)).await?;
+    blocking(move || {
+        auth::upsert(
+            &db(&a)?,
+            b.name.trim(),
+            b.password.as_deref().filter(|p| !p.is_empty()),
+            role,
+        )
+    })
+    .await?;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -331,7 +423,12 @@ struct PasswordB {
 }
 
 /// Change your own password; your other sessions are signed out.
-async fn my_password(State(a): S, Extension(me): Extension<User>, headers: axum::http::HeaderMap, Json(b): Json<PasswordB>) -> R {
+async fn my_password(
+    State(a): S,
+    Extension(me): Extension<User>,
+    headers: axum::http::HeaderMap,
+    Json(b): Json<PasswordB>,
+) -> R {
     let keep = session_token(&headers).unwrap_or_default();
     blocking(move || auth::change_password(&db(&a)?, &me.name, &b.old, &b.new, &keep)).await?;
     Ok(Json(json!({"ok": true})))
@@ -350,8 +447,19 @@ async fn ui(uri: axum::http::Uri) -> Response {
         },
     };
     // index.html must be re-checked so a new build loads; hashed assets never change
-    let cache = if name == "index.html" { "no-cache" } else { "max-age=31536000, immutable" };
-    ([(header::CONTENT_TYPE, file.metadata.mimetype().to_string()), (header::CACHE_CONTROL, cache.into())], file.data).into_response()
+    let cache = if name == "index.html" {
+        "no-cache"
+    } else {
+        "max-age=31536000, immutable"
+    };
+    (
+        [
+            (header::CONTENT_TYPE, file.metadata.mimetype().to_string()),
+            (header::CACHE_CONTROL, cache.into()),
+        ],
+        file.data,
+    )
+        .into_response()
 }
 
 fn db(a: &App) -> Result<Connection> {
@@ -427,9 +535,20 @@ async fn asset(State(a): S, P(id): P<String>) -> R {
         let asset: core::Asset = serde_json::from_str(&j)?;
         let mut files = Vec::new();
         for p in &asset.packages {
-            let mut st = db.prepare("select id,path,size,preview is not null from files where pkg=? order by path limit 5000")?;
+            let mut st =
+                db.prepare("select id,path,size,preview is not null from files where pkg=? order by path limit 5000")?;
             let rows = st.query_map([&p.path], |r| {
-                Ok(file_json(r.get(1)?, r.get(2)?, if r.get::<_, bool>(3)? { Some(format!("/prev/{}", r.get::<_, i64>(0)?)) } else { None }, None, Some(&p.path)))
+                Ok(file_json(
+                    r.get(1)?,
+                    r.get(2)?,
+                    if r.get::<_, bool>(3)? {
+                        Some(format!("/prev/{}", r.get::<_, i64>(0)?))
+                    } else {
+                        None
+                    },
+                    None,
+                    Some(&p.path),
+                ))
             })?;
             files.extend(rows.flatten());
         }
@@ -559,13 +678,25 @@ async fn review(State(a): S) -> R {
                     .prepare("select path from loose where asset=?")
                     .and_then(|mut s| s.query_map([&x.id], |r| r.get(0))?.collect())
                     .unwrap_or_default();
-                let ids: Vec<String> = x.packages.iter().filter_map(|p| organize::store_id(p.store.as_ref()?)).collect();
+                let ids: Vec<String> = x
+                    .packages
+                    .iter()
+                    .filter_map(|p| organize::store_id(p.store.as_ref()?))
+                    .collect();
                 // store_cats: no row = never answered; latest '{}' with no image = 404; otherwise no category on the page
-                let looked: Vec<(Option<String>, Option<String>, Option<String>)> = ids.iter()
-                    .filter_map(|i| db.query_row("select cat,image,latest from store_cats where id=?", [i], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).ok())
+                let looked: Vec<(Option<String>, Option<String>, Option<String>)> = ids
+                    .iter()
+                    .filter_map(|i| {
+                        db.query_row("select cat,image,latest from store_cats where id=?", [i], |r| {
+                            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                        })
+                        .ok()
+                    })
                     .collect();
                 // the store may have answered since it was filed here
-                let store_cat: Option<Vec<String>> = looked.iter().find_map(|(c, _, _)| serde_json::from_str(c.as_deref()?).ok());
+                let store_cat: Option<Vec<String>> = looked
+                    .iter()
+                    .find_map(|(c, _, _)| serde_json::from_str(c.as_deref()?).ok());
                 let why = if pk.iter().any(|p| matches!(ext(p).as_str(), "rar" | "7z")) {
                     "Can't look inside .rar/.7z files".to_string()
                 } else if ids.is_empty() {
@@ -574,14 +705,20 @@ async fn review(State(a): S) -> R {
                     format!("On the Asset Store as {}", c.join(" / "))
                 } else if looked.is_empty() {
                     "Asset Store not reached yet; Curator retries on the next scan".into()
-                } else if looked.iter().all(|(c, i, l)| c.is_none() && i.is_none() && l.as_deref() == Some("{}")) {
+                } else if looked
+                    .iter()
+                    .all(|(c, i, l)| c.is_none() && i.is_none() && l.as_deref() == Some("{}"))
+                {
                     "No longer on the Asset Store".into()
                 } else {
                     "Its store page has no category".into()
                 };
-                let from = log.iter().rev()
+                let from = log
+                    .iter()
+                    .rev()
                     .find(|e| e["dst"].as_str().is_some_and(|d| d == x.path || in_dir(d, &x.path)))
-                    .and_then(|e| e["src"].as_str()).map(String::from);
+                    .and_then(|e| e["src"].as_str())
+                    .map(String::from);
                 let suggest = store_cat.or_else(|| organize::content_category(&a.cfg.root, &db, &pk, &loose));
                 json!({"asset": x, "why": why, "from": from, "suggest": suggest})
             })
@@ -685,7 +822,11 @@ async fn extract_file(State(a): S, Query(q): Query<XQ>) -> Result<Response, E> {
         "glb" => "model/gltf-binary",
         _ => "application/octet-stream",
     };
-    Ok(([(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, "max-age=604800")], bytes).into_response())
+    Ok((
+        [(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, "max-age=604800")],
+        bytes,
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]
@@ -699,7 +840,11 @@ async fn materials(State(a): S, Query(q): Query<MQ>) -> R {
     let v = blocking(move || {
         indexed(&db(&a)?, &q.pkg, &q.path)?;
         let full = under(&a.cfg.root, &q.pkg).ok_or_else(|| anyhow::anyhow!("no such item: {}", q.pkg))?;
-        let cache = a.cfg.data.join("extract").join(format!("{}.materials.json", digest(&format!("{}|{}", q.pkg, q.path))));
+        let cache = a
+            .cfg
+            .data
+            .join("extract")
+            .join(format!("{}.materials.json", digest(&format!("{}|{}", q.pkg, q.path))));
         let compute = || Ok(core::package_materials(&full, &q.path)?.to_string().into_bytes());
         match serde_json::from_slice::<Value>(&cached(&cache, compute)?) {
             Ok(v) => Ok(v),
@@ -714,8 +859,16 @@ async fn materials(State(a): S, Query(q): Query<MQ>) -> R {
 }
 
 async fn preview(State(a): S, P(id): P<i64>) -> Result<Response, E> {
-    let png: Vec<u8> = blocking(move || Ok(db(&a)?.query_row("select preview from files where id=?", [id], |r| r.get(0))?)).await?;
-    Ok(([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "max-age=604800")], png).into_response())
+    let png: Vec<u8> =
+        blocking(move || Ok(db(&a)?.query_row("select preview from files where id=?", [id], |r| r.get(0))?)).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "max-age=604800"),
+        ],
+        png,
+    )
+        .into_response())
 }
 
 // ------------------------------------------------------------------ writes
@@ -731,7 +884,12 @@ impl Drop for JobDone {
 
 /// Run a job in the background unless another one is busy; rescans afterwards so the UI catches up. The job is
 /// over when `f` returns: the rescan may wait behind another scan and shows its own progress.
-fn start_job(a: &Arc<App>, name: &str, by: &str, f: impl FnOnce(&App) -> Result<()> + Send + 'static) -> Result<Json<Value>, E> {
+fn start_job(
+    a: &Arc<App>,
+    name: &str,
+    by: &str,
+    f: impl FnOnce(&App) -> Result<()> + Send + 'static,
+) -> Result<Json<Value>, E> {
     {
         let mut j = a.job.lock().unwrap();
         if let Some(cur) = j.as_ref() {
@@ -758,7 +916,16 @@ async fn rescan(State(a): S, Extension(me): Extension<User>) -> R {
 
 async fn inbox_apply(State(a): S, Extension(me): Extension<User>) -> R {
     start_job(&a, "Filing inbox", &me.name.clone(), move |a| {
-        organize::organize(&a.cfg.root, &a.cfg.data, &a.cfg.inbox, false, true, a.cfg.settle, &me.name).map(|_| ())
+        organize::organize(
+            &a.cfg.root,
+            &a.cfg.data,
+            &a.cfg.inbox,
+            false,
+            true,
+            a.cfg.settle,
+            &me.name,
+        )
+        .map(|_| ())
     })
 }
 
@@ -773,15 +940,38 @@ async fn file_to(State(a): S, Extension(me): Extension<User>, Json(items): Json<
     let mut moves = Vec::new();
     for b in items {
         if !(in_dir(&b.path, organize::REVIEW) || in_dir(&b.path, &a.cfg.inbox)) {
-            return Err(anyhow::anyhow!("only items in Needs review or the inbox can be filed by hand: {}", b.path).into());
+            return Err(anyhow::anyhow!(
+                "only items in Needs review or the inbox can be filed by hand: {}",
+                b.path
+            )
+            .into());
         }
         let src = under(&a.cfg.root, &b.path).filter(|s| s.exists() && under(&a.cfg.root, &b.category).is_some());
-        let Some(src) = src else { return Err(anyhow::anyhow!("no such item: {}", b.path).into()) };
+        let Some(src) = src else {
+            return Err(anyhow::anyhow!("no such item: {}", b.path).into());
+        };
         let name = fname(&src);
-        let name = if src.is_dir() { name } else { Path::new(&name).file_stem().map_or(name.clone(), |s| s.to_string_lossy().into_owned()) };
-        let dst = b.category.split('/').map(organize::safe).chain([organize::safe(&name)]).collect::<Vec<_>>().join("/");
+        let name = if src.is_dir() {
+            name
+        } else {
+            Path::new(&name)
+                .file_stem()
+                .map_or(name.clone(), |s| s.to_string_lossy().into_owned())
+        };
+        let dst = b
+            .category
+            .split('/')
+            .map(organize::safe)
+            .chain([organize::safe(&name)])
+            .collect::<Vec<_>>()
+            .join("/");
         let kind = if src.is_dir() { "folder" } else { "package" };
-        moves.push(Move { src: b.path, dst, kind: kind.into(), ..Default::default() });
+        moves.push(Move {
+            src: b.path,
+            dst,
+            kind: kind.into(),
+            ..Default::default()
+        });
     }
     start_job(&a, "Filing items", &me.name.clone(), move |a| {
         let keep = [a.cfg.root.join(&a.cfg.inbox), a.cfg.root.join(organize::REVIEW)];
@@ -792,7 +982,15 @@ async fn file_to(State(a): S, Extension(me): Extension<User>, Json(items): Json<
 /// Dry run of the whole library, saved to plan.json for review before applying.
 async fn plan_start(State(a): S, Extension(me): Extension<User>) -> R {
     start_job(&a, "Planning re-sort", &me.name.clone(), move |a| {
-        let o = organize::organize(&a.cfg.root, &a.cfg.data, &a.cfg.inbox, true, false, a.cfg.settle, &me.name)?;
+        let o = organize::organize(
+            &a.cfg.root,
+            &a.cfg.data,
+            &a.cfg.inbox,
+            true,
+            false,
+            a.cfg.settle,
+            &me.name,
+        )?;
         let plan = json!({"created": now_ms(), "moves": o.moves, "notes": o.notes});
         std::fs::write(a.cfg.data.join("plan.json"), plan.to_string())?;
         Ok(())
@@ -805,7 +1003,14 @@ async fn plan_apply(State(a): S, Extension(me): Extension<User>) -> R {
         let plan: Value = serde_json::from_str(&std::fs::read_to_string(&p)?)?;
         let moves: Vec<Move> = serde_json::from_value(plan["moves"].clone())?;
         let moves: Vec<Move> = moves.into_iter().filter(|m| a.cfg.root.join(&m.src).exists()).collect(); // plan may be stale
-        organize::apply(&a.cfg.root, &a.cfg.data, &moves, &[a.cfg.root.join(&a.cfg.inbox)], "all", &me.name)?;
+        organize::apply(
+            &a.cfg.root,
+            &a.cfg.data,
+            &moves,
+            &[a.cfg.root.join(&a.cfg.inbox)],
+            "all",
+            &me.name,
+        )?;
         std::fs::remove_file(p)?;
         Ok(())
     })
@@ -822,7 +1027,9 @@ struct UndoB {
 }
 
 async fn undo(State(a): S, Extension(me): Extension<User>, Json(b): Json<UndoB>) -> R {
-    start_job(&a, "Undoing", &me.name.clone(), move |a| organize::undo(&a.cfg.root, &a.cfg.data, Some(&b.run), &me.name))
+    start_job(&a, "Undoing", &me.name.clone(), move |a| {
+        organize::undo(&a.cfg.root, &a.cfg.data, Some(&b.run), &me.name)
+    })
 }
 
 // ------------------------------------------------------------------ settings and store re-checks
@@ -832,10 +1039,18 @@ async fn undo(State(a): S, Extension(me): Extension<User>, Json(b): Json<UndoB>)
 async fn settings_get(State(a): S) -> R {
     let v = blocking(move || {
         let db = db(&a)?;
-        let folders: Value = std::fs::read_to_string(a.cfg.data.join("folders.json")).ok()
-            .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(json!({}));
+        let folders: Value = std::fs::read_to_string(a.cfg.data.join("folders.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or(json!({}));
         let ids = organize::store_ids(&db)?;
-        let unanswered = ids.iter().filter(|i| db.query_row("select 1 from store_cats where id=?", [i], |_| Ok(())).is_err()).count();
+        let unanswered = ids
+            .iter()
+            .filter(|i| {
+                db.query_row("select 1 from store_cats where id=?", [i], |_| Ok(()))
+                    .is_err()
+            })
+            .count();
         Ok(json!({
             "auto_file": organize::auto_file(&db, a.cfg.watch), "settle": a.cfg.settle, "folders": folders,
             "offline": organize::OFFLINE.load(std::sync::atomic::Ordering::Relaxed),
@@ -878,7 +1093,11 @@ async fn asset_recheck(State(a): S, P(id): P<String>) -> R {
         let db = db(&a)?;
         let j: String = db.query_row("select json from assets where id=?", [&id], |r| r.get(0))?;
         let asset: core::Asset = serde_json::from_str(&j)?;
-        let ids: Vec<String> = asset.packages.iter().filter_map(|p| organize::store_id(p.store.as_ref()?)).collect();
+        let ids: Vec<String> = asset
+            .packages
+            .iter()
+            .filter_map(|p| organize::store_id(p.store.as_ref()?))
+            .collect();
         if ids.is_empty() {
             anyhow::bail!("this asset isn't from the Asset Store");
         }
@@ -901,4 +1120,3 @@ async fn store_recheck_all(State(a): S, Extension(me): Extension<User>) -> R {
         Ok(())
     })
 }
-

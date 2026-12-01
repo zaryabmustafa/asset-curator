@@ -79,7 +79,9 @@ enum Cmd {
 fn main() -> anyhow::Result<()> {
     let c = Cli::parse();
     organize::OFFLINE.store(c.offline, std::sync::atomic::Ordering::Relaxed);
-    let root = c.root.ok_or_else(|| anyhow::anyhow!("--root (or CURATOR_ROOT) is required"))?;
+    let root = c
+        .root
+        .ok_or_else(|| anyhow::anyhow!("--root (or CURATOR_ROOT) is required"))?;
     let shown_root = root.to_string_lossy().into_owned(); // as typed: canonical Windows paths carry a verbatim prefix
     let root = std::fs::canonicalize(&root)?;
     core::check_data_dir(&root, &c.data)?;
@@ -94,30 +96,66 @@ fn main() -> anyhow::Result<()> {
                 for m in &o.moves {
                     println!("  {}  ->  {}", m.src, m.dst);
                 }
-                println!("dry run: {} to move, {} notes. Add --apply to do it.", o.moves.len(), o.notes.len());
+                println!(
+                    "dry run: {} to move, {} notes. Add --apply to do it.",
+                    o.moves.len(),
+                    o.notes.len()
+                );
             }
         }
         Cmd::Undo { run } => {
             organize::undo(&root, &c.data, run.as_deref(), "cli")?;
         }
         Cmd::Watch { every } => organize::watch(&root, &c.data, c.workers, &c.inbox, every, c.settle, true),
-        Cmd::Serve { host, port, display_root, admin_user, admin_name, admin_password, watch, every } => {
+        Cmd::Serve {
+            host,
+            port,
+            display_root,
+            admin_user,
+            admin_name,
+            admin_password,
+            watch,
+            every,
+        } => {
             let local = host == "127.0.0.1" || host == "localhost" || host == "::1";
             if admin_password.is_none() && !local {
                 anyhow::bail!("set CURATOR_ADMIN_PASSWORD (or --admin-password) before serving on {host}: without it anyone on the network could move your files");
             }
-            if admin_password.as_deref().is_some_and(curator::auth::is_placeholder_password) {
+            if admin_password
+                .as_deref()
+                .is_some_and(curator::auth::is_placeholder_password)
+            {
                 anyhow::bail!("CURATOR_ADMIN_PASSWORD is still an example password: set a real CURATOR_ADMIN_PASSWORD before starting Curator");
             }
-            if admin_password.as_ref().is_some_and(|p| p.chars().count() < curator::auth::MIN_PASSWORD) {
-                anyhow::bail!("CURATOR_ADMIN_PASSWORD needs at least {} characters", curator::auth::MIN_PASSWORD);
+            if admin_password
+                .as_ref()
+                .is_some_and(|p| p.chars().count() < curator::auth::MIN_PASSWORD)
+            {
+                anyhow::bail!(
+                    "CURATOR_ADMIN_PASSWORD needs at least {} characters",
+                    curator::auth::MIN_PASSWORD
+                );
             }
             // always keep the index fresh; --watch also files the inbox by itself
             let (r, d, i, w, s) = (root.clone(), c.data.clone(), c.inbox.clone(), c.workers, c.settle);
             std::thread::spawn(move || organize::watch(&r, &d, w, &i, every, s, watch));
             let display = display_root.unwrap_or(shown_root);
             let admin = admin_password.map(|p| (admin_user, p));
-            server::run(server::Config { root, data: c.data, inbox: c.inbox, display_root: display, admin, admin_name, watch, settle: c.settle, workers: c.workers }, &host, port)?;
+            server::run(
+                server::Config {
+                    root,
+                    data: c.data,
+                    inbox: c.inbox,
+                    display_root: display,
+                    admin,
+                    admin_name,
+                    watch,
+                    settle: c.settle,
+                    workers: c.workers,
+                },
+                &host,
+                port,
+            )?;
         }
     }
     Ok(())
