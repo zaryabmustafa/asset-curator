@@ -9,6 +9,8 @@
   let toast = $state(null) // {text}; a new object re-shows the same message
   let cover = $state(0)
   let checking = $state(false)
+  let lb // the full-screen image dialog
+  const step = (d) => a.images.length > 1 && (cover = (cover + d + a.images.length) % a.images.length)
 
   async function recheck() {
     const at = id // the inspector may switch assets while this runs
@@ -53,7 +55,17 @@
     <div class="insb"><p>{err}</p><button class="btn" onclick={close}>Close</button></div>
   {:else if a}
     {#if a.images[cover] || a.thumb}
-      <img class="cover" src={a.images[cover] || a.thumb} alt="" />
+      <button class="zoom" onclick={() => lb.showModal()} aria-label="View image full screen"><img class="cover" src={a.images[cover] || a.thumb} alt="" /></button>
+      <dialog bind:this={lb} class="lb" aria-label="Images of {a.name}" onkeydown={(e) => (e.key === 'ArrowLeft' ? step(-1) : e.key === 'ArrowRight' && step(1))}
+        onclick={(e) => e.target === lb && lb.close()}>
+        <img src={a.images[cover] || a.thumb} alt="" />
+        <button class="btn x" onclick={() => lb.close()} aria-label="Close"><Icon name="close" /></button>
+        {#if a.images.length > 1}
+          <button class="btn nav back" onclick={() => step(-1)} aria-label="Previous image"><Icon name="chev" /></button>
+          <button class="btn nav" onclick={() => step(1)} aria-label="Next image"><Icon name="chev" /></button>
+          <span class="n mono">{cover + 1} / {a.images.length}</span>
+        {/if}
+      </dialog>
     {:else}<div class="cover nop"></div>{/if}
     <div class="insb">
       <div style="display:flex;gap:8px;align-items:start">
@@ -121,3 +133,20 @@
   {/if}
 </aside>
 {#key toast}{#if toast}<div class="toast" role="status">{toast.text}</div>{/if}{/key}
+
+<style>
+  .zoom { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; flex: none; }
+  /* always dark: a light frame around artwork reads as glare */
+  .lb { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 48px 56px;
+    border: 0; background: var(--ink); display: flex; align-items: center; justify-content: center; overflow: hidden; cursor: zoom-out; }
+  .lb:not([open]) { display: none; }
+  .lb::backdrop { background: transparent; }
+  .lb img { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; cursor: default; }
+  .lb .btn { position: absolute; width: 36px; padding: 0; background: var(--ink-2); border-color: var(--ink-3); color: var(--bone); }
+  .lb .btn:hover { background: var(--ink-3); }
+  .x { top: 10px; right: 10px; }
+  .nav { top: 50%; right: 10px; transform: translateY(-50%); height: 56px; }
+  .nav.back { right: auto; left: 10px; transform: translateY(-50%) rotate(180deg); }
+  .n { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); color: var(--bone-dim); font-size: 12px; }
+  @media (max-width: 600px) { .lb { padding: 52px 8px; } .nav { top: auto; bottom: 8px; transform: none; height: 36px; } .nav.back { transform: rotate(180deg); } }
+</style>

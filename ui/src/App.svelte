@@ -108,7 +108,8 @@
       e.preventDefault()
       searchEl.focus()
     }
-    if (e.key === 'Escape' && selected && !model) select()
+    // an open dialog (3D viewer, image lightbox) takes Escape for itself
+    if (e.key === 'Escape' && selected && !model && !document.querySelector('dialog:modal')) select()
   }
 </script>
 
