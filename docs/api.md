@@ -344,11 +344,13 @@ Looks the asset's products up on the Asset Store now, ignoring the weekly cache,
 
 ```json
 {"auto_file": true, "settle": 600, "replace_covers": false, "folders": {"Old/Props": "3D Models/Props", "Old/Keep": null},
- "offline": false, "store": {"products": 2410, "unanswered": 12}}
+ "inbox": "_Unsorted", "drop": "/drop", "offline": false, "store": {"products": 2410, "unanswered": 12}}
 ```
 
 `auto_file`: whether the inbox is filed automatically (the saved setting, else `--watch`). `settle`: seconds an
 item must sit unchanged before it is filed (`--settle`). `folders`: the folder map from `folders.json`.
+`inbox`: the inbox folder's name at the library root (`--inbox`). `drop`: the drop folder's path (`--drop`), or
+`null` without one. `replace_covers`: whether scans replace `Info` images with store covers.
 `store.unanswered`: products the store never answered for; every scan (`POST /api/scan`) retries them.
 
 ### `POST /api/settings`
@@ -368,8 +370,8 @@ folder that would get a new cover.
   "cover": "https://assetstorev1-prd-cdn.unity3d.com/...jpg", "replaces": ["Info.png", "info_old.jpg"]}]
 ```
 
-`cover` is null when the product hasn't been looked up yet (the next scan does). `replaces` lists the `Info`
-images that would be deleted.
+`cover` is null when the product hasn't been looked up yet (the next scan does), or when the cached URL isn't an
+HTTPS address on Unity's own sites. `replaces` lists the file names of the `Info` images that would be deleted.
 
 ### `POST /api/store/recheck-all`
 

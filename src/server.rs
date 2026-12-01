@@ -23,6 +23,8 @@ pub struct Config {
     pub root: PathBuf,
     pub data: PathBuf,
     pub inbox: String,
+    /// CURATOR_DROP: a folder outside the library whose settled items move into the inbox
+    pub drop: Option<PathBuf>,
     pub display_root: String,
     /// (name, password) of the admin; None = no sign-in (only allowed when serving this machine)
     pub admin: Option<(String, String)>,
@@ -917,6 +919,9 @@ async fn rescan(State(a): S, Extension(me): Extension<User>) -> R {
 
 async fn inbox_apply(State(a): S, Extension(me): Extension<User>) -> R {
     start_job(&a, "Filing inbox", &me.name.clone(), move |a| {
+        if let Some(d) = &a.cfg.drop {
+            organize::intake(d, &a.cfg.root.join(&a.cfg.inbox), a.cfg.settle);
+        }
         organize::organize(
             &a.cfg.root,
             &a.cfg.data,
@@ -1054,6 +1059,8 @@ async fn settings_get(State(a): S) -> R {
             .count();
         Ok(json!({
             "auto_file": organize::auto_file(&db, a.cfg.watch), "settle": a.cfg.settle, "folders": folders,
+            "inbox": a.cfg.inbox,
+            "drop": a.cfg.drop.as_ref().map(|d| d.display().to_string().trim_start_matches(r"\\?\").to_string()),
             "replace_covers": organize::replace_covers(&db),
             "offline": organize::OFFLINE.load(std::sync::atomic::Ordering::Relaxed),
             "store": {"products": ids.len(), "unanswered": unanswered},

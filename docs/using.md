@@ -109,7 +109,8 @@ These views are about sorting the library. See [Organizing](organizing.md).
 
 Admins get a **Settings** page with four parts:
 
-- **Inbox**: turn automatic inbox filing on or off, and see the settle time (`--settle`). This overrides
+- **Inbox**: where the inbox and the optional drop folder are (`CURATOR_INBOX`, `CURATOR_DROP`), and a switch
+  for automatic inbox filing with the settle time (`--settle`). This overrides
   `--watch` and survives restarts.
 - **Folder map**: where items that aren't on the Asset Store go, by the folder they were in. Saved as
   `folders.json` in the data folder. See [Organizing](organizing.md#items-not-on-the-store).
