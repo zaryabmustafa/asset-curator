@@ -884,29 +884,6 @@ fn hidden_folders_are_not_assets() {
 }
 
 #[test]
-fn reuploads_of_the_same_version_are_not_updates() {
-    let t = tempfile::tempdir().unwrap();
-    let (root, data) = (t.path().join("lib"), t.path().join("data"));
-    fake_unitypackage(
-        &root.join("Tools/Horse/Horse.unitypackage"),
-        serde_json::json!({"link": {"id": "123"}, "version": "1.3", "version_id": "5"}),
-    );
-    let db = core::open_db(&data).unwrap();
-    db.execute(
-        r#"insert into store_cats(id,cat,image,checked,latest) values('123','["Tools"]',null,1e15,'{"id":"20","name":"1.3"}')"#,
-        [],
-    )
-    .unwrap();
-    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
-    let newer = || core::load_assets(&db).unwrap()[0].latest.as_ref().unwrap()["newer"].clone();
-    assert_eq!(newer(), false, "a newer upload id, but the same version name");
-    db.execute(r#"update store_cats set latest='{"id":"21","name":"v1.4"}'"#, [])
-        .unwrap();
-    core::refresh_latest(&db).unwrap();
-    assert_eq!(newer(), true);
-}
-
-#[test]
 fn a_new_cover_shows_before_the_cover_pass_ends() {
     let t = tempfile::tempdir().unwrap();
     let (root, data) = (t.path().join("lib"), t.path().join("data"));

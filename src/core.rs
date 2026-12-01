@@ -1079,19 +1079,13 @@ fn latest_for(db: &Connection, packages: &[Package]) -> Option<Value> {
         .iter()
         .filter_map(|p| num(&p.store.as_ref()?["version_id"]))
         .max();
-    // a re-upload under the same version name (often only for a newer Unity) is not an update to show
-    let norm = |s: &str| s.trim().trim_start_matches(['v', 'V']).to_lowercase();
-    let same_name = packages
-        .iter()
-        .any(|p| norm(&p.version) == norm(latest["name"].as_str().unwrap_or("")));
-    let newer = !same_name
-        && match (num(&latest["id"]), ours) {
-            (Some(l), Some(o)) => l > o,
-            _ => version_lt(
-                meta["version"].as_str().unwrap_or(""),
-                latest["name"].as_str().unwrap_or(""),
-            ),
-        };
+    let newer = match (num(&latest["id"]), ours) {
+        (Some(l), Some(o)) => l > o,
+        _ => version_lt(
+            meta["version"].as_str().unwrap_or(""),
+            latest["name"].as_str().unwrap_or(""),
+        ),
+    };
     latest["newer"] = Value::Bool(newer);
     Some(latest)
 }

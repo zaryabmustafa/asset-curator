@@ -154,7 +154,7 @@ Every asset, including those in the inbox and `_Needs Review`.
 - `thumb` is a small copy of the first image in the folder (`/thumb/{path}`, see below), or a package preview
   (`/prev/{id}`), or `null`. `images` are the full-size originals.
 - `latest` is the newest version on the Asset Store, or `null` when unknown. `newer` is true when it is newer than
-  the newest package here, and false when its version name matches a package here (a re-upload).
+  the newest package here (also for a re-upload under the same version name).
 
 ### `GET /api/asset/{id}`
 

@@ -29,8 +29,8 @@ The Library view starts with the inbox: the items waiting in `_Unsorted/` and wh
 Each strip shows its first 12 assets with a **See all** link.
 
 A tile shows the cover, name, version and size. Tiles say *can't read package* when a package is damaged, and
-show `v1.0 → 1.2` when the Asset Store has a newer version. A re-upload under the same version name (often only
-for a newer Unity) is not counted as an update.
+show `v1.0 → 1.2` when the Asset Store has a newer version, or `v1.1 · re-uploaded` when the publisher uploaded the
+same version name again.
 
 The **Categories** tree in the sidebar lists top-level categories with their asset counts. Expand one to see its
 subcategories. Items in the inbox and in `_Needs Review` are not counted.
