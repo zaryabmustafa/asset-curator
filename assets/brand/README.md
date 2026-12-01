@@ -5,6 +5,8 @@
 | `logo.svg` | Logo on light backgrounds |
 | `logo-dark.svg` | Logo on dark backgrounds |
 | `mark.svg` | The mark alone: avatars, app icons |
+| `icon-on-dark.png` | 256 px transparent icon for dark interfaces (Unraid, Docker dashboards) |
+| `icon-on-light.png` | 256 px transparent icon for light interfaces |
 | `social-preview.png` | GitHub social preview (1280×640, *Settings › Social preview*) |
 | `../../ui/public/favicon.svg` | Browser tab icon; switches with the browser's light/dark setting |
 
