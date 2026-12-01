@@ -4,6 +4,9 @@
   let { asset, picked = false, dest = '', need = false, wait = false, onclick } = $props()
   const indexing = $derived(asset.packages.some((p) => !p.nfiles && !p.error && p.path.endsWith('.unitypackage')))
   const broken = $derived(asset.packages.some((p) => p.error))
+  // a newer upload under the same version name: the publisher re-uploaded it
+  const bare = (v) => String(v ?? '').trim().replace(/^v/i, '')
+  const reupload = $derived(!!asset.latest?.newer && bare(asset.version) === bare(asset.latest.name))
 </script>
 
 <button class="t" class:pick={picked} class:need class:idxing={indexing} class:err={broken} {onclick} title={asset.name}>
@@ -19,7 +22,11 @@
   <div class="cap">
     <b>{asset.name}</b>
     {#if asset.latest?.newer && !need}
-      <span class="upd" title="Version {asset.latest.name} is on the Asset Store">v{asset.version} → {asset.latest.name}</span>
+      {#if reupload}
+        <span class="upd" title="Version {asset.latest.name} was uploaded again to the Asset Store">v{asset.version} · re-uploaded</span>
+      {:else}
+        <span class="upd" title="Version {asset.latest.name} is on the Asset Store">v{asset.version} → {asset.latest.name}</span>
+      {/if}
     {:else}
       <span>{broken ? "can't read package" : need ? 'pick a category' : [asset.version && 'v' + asset.version, size(asset.size)].filter(Boolean).join(' · ')}</span>
     {/if}
