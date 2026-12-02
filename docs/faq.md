@@ -6,7 +6,7 @@ Answers to common questions and fixes for common problems.
 - [Curator won't start](#curator-wont-start)
 - [New packages don't show up](#new-packages-dont-show-up)
 - [A tile says "can't read package"](#a-tile-says-cant-read-package)
-- [The contents of .rar and .7z files aren't listed](#the-contents-of-rar-and-7z-files-arent-listed)
+- [The contents of .rar files aren't listed](#the-contents-of-rar-files-arent-listed)
 - [A model can't be shown in 3D](#a-model-cant-be-shown-in-3d)
 - [Covers are missing](#covers-are-missing)
 - [Store lookups fail](#store-lookups-fail)
@@ -61,11 +61,17 @@ shows the error, for example `ERROR not a gzip or tar file` or `ERROR corrupt de
 from Unity, replace the file, and scan again. Uncompressed `.unitypackage` files (a plain tar) are read like
 compressed ones.
 
-## The contents of .rar and .7z files aren't listed
+## The contents of .rar files aren't listed
 
-Curator has no reader for them. They show up as assets with their size, but their files aren't indexed or
-searchable, and they can't be sorted by contents, so in the inbox they go to Needs review unless they are in your
-folder map. Unpack them, or repack them as `.zip`, if you want their contents searchable.
+Curator has no reader for them (the only complete RAR reader is RARLAB's own, under a licence that doesn't fit
+this project). They show up as assets with their size, but their files aren't indexed or searchable, and they
+can't be sorted by contents, so in the inbox they go to Needs review unless they are in your folder map. Repack
+them as `.7z` or `.zip` if you want their contents searchable.
+
+`.7z` archives are read: their file list comes from the archive's headers, and models in them open in the 3D
+viewer. LZMA and LZMA2 (7-Zip's default), Deflate and PPMd are supported. One with an encrypted file list (a
+password) shows as *can't read*; one packed with BZip2 or a password still lists its files, but they can't be
+opened in the viewer.
 
 ## A model can't be shown in 3D
 

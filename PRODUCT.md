@@ -35,13 +35,13 @@ Works on the files you already have, where they already are: a self-hosted catal
 
 - Catalog: asset strips per category with cover, version and size; a category tree; sort by recently added, name or size; S/M/L tile sizes; search across names, publishers and categories.
 - Asset Store metadata read from package headers (store ID, title, publisher, category, version, minimum Unity version, publish date) plus one cached lookup per product for its current category, cover and latest version; links to the store page.
-- Search inside packages: every file in every `.unitypackage`/`.zip`, filterable by kind, with per-file preview thumbnails and inline audio.
+- Search inside packages: every file in every `.unitypackage`/`.zip`/`.7z`, filterable by kind, with per-file preview thumbnails and inline audio.
 - Detail panel: cover, metadata, "On the store" version check, versions on disk, filterable contents, Copy path (with a display root such as `U:`), Download.
 - Updates view (assets whose store version is newer), Duplicates view, 3D preview of FBX/OBJ/glTF/DAE with Unity materials and textures resolved.
 - Organizer in the UI and CLI: `_Unsorted/` inbox (filed by hand or by `--watch`), `_Needs Review/` with a reason and suggested category, `_Duplicates/`, whole-library re-sort previewed before applying, a move log with undo. Store packages go to `<store category>/<store title>/`; non-store items by `folders.json` or a content guess; store packages are named `<store title> v<version>.unitypackage`.
 - Store covers saved beside packages as `Info.jpg`, replacing older `Info` images: off by default, switched on in Settings after a preview of every folder and image it would change.
 - Sign-in with Viewer/Editor/Admin roles; the admin comes from the environment; local mode (no sign-in) only on loopback. Light and dark themes.
-- Not done: `.rar`/`.7z` contents aren't listed; FBX older than 2011 can't be previewed; the extract cache is never pruned; the API is unversioned.
+- Not done: `.rar` contents aren't listed; FBX older than 2011 can't be previewed; the extract cache is never pruned; the API is unversioned.
 
 ## Brand Commitments
 

@@ -17,7 +17,7 @@ small binary with the web UI built in; run it directly or in Docker.
 ## Features
 
 - **Web catalog.** Assets in strips per category with cover, publisher, version and size. Search, sort, browse.
-- **Search inside packages.** Every file in every `.unitypackage` and `.zip` is indexed, with its preview thumbnail.
+- **Search inside packages.** Every file in every `.unitypackage`, `.zip` and `.7z` is indexed, with its preview thumbnail.
 - **Asset Store details without an account.** Store ID, title, publisher, category, version, minimum Unity version
   and publish date come from the package header; each asset links to its store page.
 - **Detail panel.** Covers, metadata, every version on disk, a filterable file list, audio preview, *Copy path*

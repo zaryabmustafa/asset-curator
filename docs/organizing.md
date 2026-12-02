@@ -171,7 +171,7 @@ Non-store items keep their name. A loose file such as `Footsteps.zip` goes into 
 ### Needs review
 
 The **Needs review** view lists everything in `_Needs Review/`, with why it is there (*Can't look inside
-.rar/.7z files*, *Not on the Asset Store*, *No longer on the Asset Store*, *Asset Store not reached yet* when a
+.rar files*, *Not on the Asset Store*, *No longer on the Asset Store*, *Asset Store not reached yet* when a
 lookup failed and will be retried, *Its store page has no category*, or *On the Asset Store as ...* when the
 store has answered since it was filed here), where it came from, and a suggested category: the store's when it
 has one, otherwise a guess from its contents. Pick a category and press **File**, or **File N with a category** for all items that
