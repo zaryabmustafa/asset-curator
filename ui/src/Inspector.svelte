@@ -1,6 +1,7 @@
 <script>
   import Icon from './Icon.svelte'
-  import { get, send, size, libUrl, storeId, fullPath, copy, isModel, modelSource, ago, day } from './lib.js'
+  import ModelViewer from './ModelViewer.svelte'
+  import { get, send, size, libUrl, storeId, fullPath, copy, isModel, modelSource, ago, day, plural } from './lib.js'
   let { id, summary, close, filter = '', view3d, can, refresh } = $props()
 
   let data = $state(null)
@@ -50,11 +51,21 @@
     err = ''
     cover = 0
     checking = deleting = false
+    show3d = null
+    pick = 0
     get('/api/asset/' + id).then((d) => (data = d)).catch((e) => (err = e.message))
   })
   $effect(() => (find = filter))
 
   const a = $derived(data?.asset)
+  // its models, the biggest (usually the main mesh) first; shown in place of the cover when it has no picture
+  const models = $derived((data?.files || []).filter((f) => isModel(f.path)).sort((x, y) => y.size - x.size))
+  let show3d = $state(null) // null: decide from whether there's a picture
+  let pick = $state(0)
+  const live3d = $derived(models.length > 0 && (show3d ?? !(a.images.length || a.thumb)))
+  // a loose model finds its textures among the asset's own files, by name
+  const textures = $derived(new Map((data?.files || []).filter((f) => f.url && f.kind === 'texture').map((f) => [f.name.toLowerCase(), f.url])))
+  const source = (f) => ({ ...modelSource(f), textures: f.pkg ? null : textures })
   const store = $derived(a?.packages.find((p) => p.store)?.store)
   const sid = $derived(a && storeId(a))
   const main = $derived(a?.packages[0])
@@ -73,7 +84,10 @@
   {#if err}
     <div class="insb"><p>{err}</p><button class="btn" onclick={close}>Close</button></div>
   {:else if a}
-    {#if (a.images[cover] || a.thumb) && failed !== (a.images[cover] || a.thumb)}
+    {#if live3d}
+      {@const m = models[pick] || models[0]}
+      {#key m.path}<ModelViewer inline {...source(m)} onexpand={() => view3d(source(m))} />{/key}
+    {:else if (a.images[cover] || a.thumb) && failed !== (a.images[cover] || a.thumb)}
       <button class="zoom" onclick={() => lb.showModal()} aria-label="View image full screen"><img class="cover" src={a.images[cover] || a.thumb} alt="" onerror={(e) => (failed = e.currentTarget.getAttribute('src'))} /></button>
       <dialog bind:this={lb} class="lb" aria-label="Images of {a.name}" onkeydown={(e) => (e.key === 'ArrowLeft' ? step(-1) : e.key === 'ArrowRight' && step(1))}
         onclick={(e) => e.target === lb && lb.close()}>
@@ -94,7 +108,19 @@
         </div>
         <button class="btn" style="width:30px;padding:0" onclick={close} aria-label="Close"><Icon name="close" /></button>
       </div>
-      {#if a.images.length > 1}
+      {#if models.length && (models.length > 1 || !live3d || a.images.length || a.thumb)}
+        <div class="m3d">
+          {#if live3d && models.length > 1}
+            <select class="sel" bind:value={pick} aria-label="Model to show">
+              {#each models.slice(0, 300) as m, i}<option value={i}>{m.name}</option>{/each}
+            </select>
+          {/if}
+          {#if !live3d}<button class="btn" onclick={() => (show3d = true)}><Icon name="cube" />View in 3D</button>
+          {:else if a.images.length || a.thumb}<button class="btn" onclick={() => (show3d = false)}>Show pictures</button>{/if}
+          <span class="dim mono">{plural(models.length, 'model')}</span>
+        </div>
+      {/if}
+      {#if a.images.length > 1 && !live3d}
         <div style="display:flex;gap:6px;overflow-x:auto">
           {#each a.images as img, i}<button onclick={() => (cover = i)}><img class="pv" style="width:56px;height:38px;{i === cover ? 'border-color:var(--vio)' : ''}" src={img} alt="" loading="lazy" /></button>{/each}
         </div>
@@ -150,7 +176,7 @@
             <span title={f.path}>{f.path}</span>
             {#if f.url && f.kind === 'audio'}<audio controls preload="none" src={f.url} style="height:26px;width:120px"></audio>
             {:else}<span class="r">{size(f.size)}</span>{/if}
-            {#if isModel(f.path)}<button class="lnk view3d" onclick={() => view3d(modelSource(f))} aria-label="View {f.name} in 3D">View</button>{/if}
+            {#if isModel(f.path)}<button class="lnk view3d" onclick={() => view3d(source(f))} aria-label="View {f.name} in 3D">View</button>{/if}
           </div>
         {:else}<p class="dim">{data.files.length ? 'No files match.' : 'Not indexed yet, or nothing to list.'}</p>{/each}
         {#if shown.length > 300}<p class="dim" style="margin-top:6px">+ {(shown.length - 300).toLocaleString()} more, refine the filter</p>{/if}
@@ -180,6 +206,9 @@
   .nav { top: 50%; right: 10px; transform: translateY(-50%); height: 56px; }
   .nav.back { right: auto; left: 10px; transform: translateY(-50%) rotate(180deg); }
   .n { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); color: var(--bone-dim); font-size: 12px; }
+  .m3d { display: flex; align-items: center; gap: 8px; }
+  .m3d .sel { flex: 1; min-width: 0; }
+  .m3d span { margin-left: auto; font-size: 12px; white-space: nowrap; }
   .store { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
   .store .chip { margin-left: 2px; }
   .new { color: var(--vio-ink); border-color: var(--vio); }

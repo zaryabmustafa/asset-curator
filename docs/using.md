@@ -142,7 +142,12 @@ Admins get a **Settings** page with four parts:
 
 ## 3D preview
 
-Click **View** or **View in 3D** on a model file. Curator opens `.fbx`, `.obj`, `.gltf`, `.glb`, `.dae`, `.stl`,
+**3D models** in the sidebar lists every asset that holds model files, loose or inside its packages, by
+category; their tiles say `3D`. Open one and its biggest model shows in the detail panel in place of the cover
+when the asset has no picture; otherwise press **View in 3D** there (and **Show pictures** to go back). With
+several models, pick one from the list. The arrow button opens it full screen.
+
+Click **View** or **View in 3D** on a model file to open it full screen. Curator opens `.fbx`, `.obj`, `.gltf`, `.glb`, `.dae`, `.stl`,
 `.ply` and `.usdz`, loose or inside a `.unitypackage` or `.zip`.
 
 - Drag to orbit, scroll to zoom, right-drag to pan. **Turntable** spins the model; **Wireframe** shows the mesh.
@@ -163,8 +168,9 @@ in the data folder. Then:
 
 - Shading is approximate: Unity shaders are not available outside Unity.
 - FBX files older than FBX 7 (2011) can't be shown. The viewer says so; Unity still opens them.
-- Loose model files get textures only from paths the model file itself names; Unity materials are read only from
-  `.unitypackage` files.
+- A loose model's textures are looked up by file name among its asset's own files, wherever the model says they
+  are (often a path on the author's machine). PNG, JPEG, TGA, BMP and GIF work; loose TIFF and PSD textures don't.
+  Unity materials are read only from `.unitypackage` files.
 - `.blend`, `.max`, `.ma`/`.mb` and `.3ds` are listed as models but can't be previewed.
 
 ## Theme

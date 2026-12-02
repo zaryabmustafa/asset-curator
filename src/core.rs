@@ -909,6 +909,9 @@ pub struct Asset {
     pub thumb: Option<String>,
     /// Newest version on the Asset Store: {id, name, date, newer} where newer = it's newer than the package here.
     pub latest: Option<Value>,
+    /// 3D model files in it, loose or inside its packages.
+    #[serde(default)]
+    pub models: usize,
 }
 
 /// A connection to an index whose schema already exists (open_db made it at startup); cheap enough per request.
@@ -1307,6 +1310,17 @@ fn put_asset(t: &Connection, f: &Found) -> Result<()> {
         }),
     };
     let latest = latest_for(t, &packages);
+    let in_pkg = MODEL_EXT
+        .iter()
+        .map(|e| format!("lower(path) like '%.{e}'"))
+        .collect::<Vec<_>>()
+        .join(" or ");
+    let mut count = t.prepare_cached(&format!("select count(*) from files where pkg=? and ({in_pkg})"))?;
+    let models = f.loose.iter().filter(|l| kind_of(&l.path) == "model").count()
+        + packages
+            .iter()
+            .map(|p| count.query_row([&p.path], |r| r.get::<_, usize>(0)).unwrap_or(0))
+            .sum::<usize>();
     let a = Asset {
         id: f.id.clone(),
         kind: f.kind.into(),
@@ -1326,6 +1340,7 @@ fn put_asset(t: &Connection, f: &Found) -> Result<()> {
             .unwrap_or_else(|| version_from(&f.name)),
         thumb,
         latest,
+        models,
         packages,
     };
     t.execute(

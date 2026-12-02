@@ -13,7 +13,7 @@
   import Users from './Users.svelte'
   import Settings from './Settings.svelte'
   import Account from './Account.svelte'
-  import { get, send, parseRoute, href, size, ago, signedOut, darkQuery, applyTheme, setTheme } from './lib.js'
+  import { get, send, parseRoute, href, size, ago, signedOut, darkQuery, applyTheme, setTheme, inDir } from './lib.js'
 
   let route = $state(parseRoute())
   let summary = $state(null)
@@ -47,6 +47,7 @@
   }
 
   const view = $derived(route.path.split('/')[1] || 'library')
+  const models = $derived(assets.filter((a) => a.models && !inDir(a.path, summary?.inbox_name || '_Unsorted') && !inDir(a.path, '_Needs Review')).length)
   const q = $derived(route.params.get('q') || '')
   const selected = $derived(route.params.get('a'))
   const scope = $derived(view === 'files' ? 'files' : 'assets')
@@ -148,6 +149,7 @@
       {#if summary?.counts.review}<span class="n mag">{summary.counts.review}</span>{/if}</a>
     <a class="nv" class:on={view === 'updates'} href="#/updates"><Icon name="up" />Updates
       {#if summary?.counts.updates}<span class="n hot">{summary.counts.updates}</span>{/if}</a>
+    <a class="nv" class:on={view === 'models'} href="#/models"><Icon name="cube" />3D models<span class="n">{models || ''}</span></a>
     <a class="nv" class:on={view === 'duplicates'} href="#/duplicates"><Icon name="dupes" />Duplicates<span class="n">{summary?.counts.duplicates || ''}</span></a>
     <a class="nv" class:on={view === 'log'} href="#/log"><Icon name="log" />Move log</a>
     {#if can.admin && me.signin}<a class="nv" class:on={view === 'users'} href="#/users"><Icon name="users" />Users</a>{/if}

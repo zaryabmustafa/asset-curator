@@ -29,7 +29,7 @@
         <span class="upd" title="Version {asset.latest.name} is on the Asset Store">v{asset.version} → {asset.latest.name}</span>
       {/if}
     {:else}
-      <span>{broken ? "can't read package" : need ? 'pick a category' : [asset.version && 'v' + asset.version, size(asset.size)].filter(Boolean).join(' · ')}</span>
+      <span>{broken ? "can't read package" : need ? 'pick a category' : [asset.models && '3D', asset.version && 'v' + asset.version, size(asset.size)].filter(Boolean).join(' · ')}</span>
     {/if}
   </div>
   {#if picked}

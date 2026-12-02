@@ -2,15 +2,17 @@
   import { onMount } from 'svelte'
   import Icon from './Icon.svelte'
 
-  /** src: URL of the model; pkg: the package it came from (textures are looked up there by file name). */
-  let { src, name, pkg = null, path = '', onclose } = $props()
+  /** src: URL of the model; pkg: the package it came from (textures are looked up there by file name).
+   *  textures: for a loose model, its asset's files by lowercase name -> URL. inline: drawn in the page, not a dialog;
+   *  onexpand opens the full-screen one. */
+  let { src, name, pkg = null, path = '', textures = null, inline = false, onclose, onexpand } = $props()
 
   let dialog, canvas, wrap
   let status = $state('loading') // loading | ready | error
   let err = $state('')
   let stats = $state('')
   let wire = $state(false)
-  let spin = $state(true)
+  let spin = $state(!matchMedia('(prefers-reduced-motion: reduce)').matches)
   let root = null // loaded model
   let controls = null
 
@@ -23,7 +25,7 @@
   })
 
   onMount(() => {
-    dialog.showModal()
+    if (!inline) dialog.showModal()
     let frame, renderer, observer, closed = false
     ;(async () => {
       try {
@@ -44,6 +46,13 @@
               ? u
               : `/api/extract?pkg=${encodeURIComponent(pkg)}&name=${encodeURIComponent(decodeURIComponent(u).split(/[\\/]/).pop())}` +
                 (/\.tga$/i.test(u) ? '' : '&as=image'), // tif/psd/bmp arrive as PNG; TGALoader reads .tga itself
+          )
+        } else if (textures) {
+          // a loose model names its textures by the path on the author's machine: find them among its files by name
+          manager.setURLModifier((u) =>
+            u === src || u.startsWith('blob:') || u.startsWith('data:')
+              ? u
+              : textures.get(decodeURIComponent(u).split(/[\\/]/).pop().toLowerCase()) || u,
           )
         }
         const { TGALoader } = await import('three/examples/jsm/loaders/TGALoader.js')
@@ -181,14 +190,16 @@
   })
 </script>
 
-<dialog bind:this={dialog} class="mv" onclose={onclose} aria-label="3D preview of {name}">
+<svelte:element this={inline ? 'section' : 'dialog'} bind:this={dialog} class="mv" class:inline onclose={onclose} aria-label="3D preview of {name}">
   <header>
     <div class="ttl"><b>{name}</b><span class="mono dim">{status === 'ready' ? stats : status === 'loading' ? 'Loading…' : ''}</span></div>
     {#if status === 'ready'}
       <button class="btn" class:on={wire} aria-pressed={wire} onclick={() => (wire = !wire)}>Wireframe</button>
       <button class="btn" class:on={spin} aria-pressed={spin} onclick={() => (spin = !spin)}>Turntable</button>
     {/if}
-    <button class="btn" onclick={() => dialog.close()} aria-label="Close preview"><Icon name="close" /></button>
+    {#if inline}
+      {#if onexpand}<button class="btn" onclick={onexpand} aria-label="Open {name} full screen" title="Full screen"><Icon name="ext" /></button>{/if}
+    {:else}<button class="btn" onclick={() => dialog.close()} aria-label="Close preview"><Icon name="close" /></button>{/if}
   </header>
   <div class="stage" bind:this={wrap}>
     <canvas bind:this={canvas}></canvas>
@@ -204,18 +215,23 @@
       </div>
     {/if}
   </div>
-  <footer class="dim">Drag to orbit · scroll to zoom · right-drag to pan · materials are approximate (Unity shaders aren't available outside Unity)</footer>
-</dialog>
+  {#if !inline}<footer class="dim">Drag to orbit · scroll to zoom · right-drag to pan · materials are approximate (Unity shaders aren't available outside Unity)</footer>{/if}
+</svelte:element>
 
 <style>
   .mv { position: fixed; inset: 28px; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0;
     border: 1px solid var(--slice-strong); background: var(--paper); display: flex; flex-direction: column; color: var(--txt); }
-  .mv:not([open]) { display: none; }
+  .mv:not([open], .inline) { display: none; }
   .mv::backdrop { background: #14151899; }
   /* arrives over a dimming page (clientWidth, which sizes the canvas, ignores the scale) */
   .mv[open], .mv[open]::backdrop { animation: fade .18s ease-out; }
   @media (prefers-reduced-motion: no-preference) { .mv[open] { animation: mv-in .28s var(--out); } }
   @keyframes mv-in { from { opacity: 0; scale: .98; } }
+  /* in the inspector, in place of the cover */
+  .mv.inline { position: relative; inset: auto; height: 300px; flex: none; border: 0; border-bottom: 1px solid var(--slice); }
+  .inline header { padding: 6px 8px 6px 12px; }
+  .inline .ttl { flex-direction: column; gap: 0; }
+  .inline .btn { height: 28px; padding: 0 8px; font-size: 12px; }
   header { display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--slice); }
   .ttl { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 12px; }
   .ttl b { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -19,8 +19,10 @@
   const inCat = $derived(cat ? sortAssets(library.filter((a) => (a.category.join('/') + '/').startsWith(cat + '/')), sort) : [])
 
   /** One strip per category, two levels deep: "Tools / Behavior AI". */
-  const strips = $derived([...Map.groupBy(library, (a) => a.category.slice(0, 2).join('/') || '(top level)')]
-    .sort((x, y) => x[0].localeCompare(y[0])).map(([k, list]) => ({ key: k, list: sortAssets(list, sort), size: list.reduce((s, a) => s + a.size, 0) })))
+  const stripsOf = (all) => [...Map.groupBy(all, (a) => a.category.slice(0, 2).join('/') || '(top level)')]
+    .sort((x, y) => x[0].localeCompare(y[0])).map(([k, list]) => ({ key: k, list: sortAssets(list, sort), size: list.reduce((s, a) => s + a.size, 0) }))
+  const strips = $derived(stripsOf(library))
+  const models = $derived(stripsOf(library.filter((a) => a.models)))
 
   // inbox plan: where each waiting item will go
   let plan = $state(null) // null until the server has worked it out
@@ -129,6 +131,15 @@
       <p>Curator compares the version inside each package with the newest one on the Asset Store. Store pages are re-checked once a week during scans{checked ? '' : '; the first check runs after your packages are read'}.</p>
     </EmptyState>
   {/if}
+{:else if route.path === '/models'}
+  {#each models as s (s.key)}
+    {@const [top, sub] = s.key.split('/')}
+    {@render grid(s.list, top, sub, `${plural(s.list.length, 'asset')} with 3D models · ${size(s.size)}`)}
+  {:else}
+    <EmptyState title="No 3D models yet">
+      <p>Assets holding model files (<span class="mono">.fbx</span>, <span class="mono">.obj</span>, <span class="mono">.gltf</span>/<span class="mono">.glb</span>, <span class="mono">.blend</span> and more), loose or inside packages, show up here once the scan has read them.</p>
+    </EmptyState>
+  {/each}
 {:else if route.path === '/inbox'}
   {#if inbox.length}
     {@render inboxStrip(false)}
