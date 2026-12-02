@@ -63,6 +63,7 @@ curl -b jar 'http://localhost:8777/api/files?q=explosion%20wav'
 | `POST` | [`/api/settings`](#post-apisettings) | Admin |
 | `GET` | [`/api/covers/preview`](#get-apicoverspreview) | Admin |
 | `POST` | [`/api/store/recheck-all`](#post-apistorerecheck-all) | Admin |
+| `POST` | [`/api/asset/{id}/delete-package`](#post-apiassetiddelete-package) | Admin |
 | `GET` | [`/api/users`](#get-apiusers) | Admin |
 | `POST` | [`/api/users`](#post-apiusers) | Admin |
 | `DELETE` | [`/api/users/{name}`](#delete-apiusersname) | Admin |
@@ -144,17 +145,18 @@ Every asset, including those in the inbox and `_Needs Review`.
   "mtime": 1764570000.0,
   "version": "3.2.1",
   "thumb": "/thumb/Tools/Behavior%20AI/Emerald%20AI%203.0/Info.jpg?v=1764590400000",
-  "latest": {"id": "...", "name": "3.3.0", "date": "...", "newer": true}
+  "latest": {"id": "...", "name": "3.3.0", "date": "...", "newer": true, "checked": 1764633600000}
 }]
 ```
 
 - `kind` is `folder` (an asset folder) or `package` (a loose package file).
-- `packages` is sorted newest first by modification time. `store` is the metadata found in the package header,
+- `packages` is sorted newest version first (store version ID, then version name, then modification time). `store` is the metadata found in the package header,
   passed through as is, or `null`. `error` is set when the package can't be read.
 - `thumb` is a small copy of the first image in the folder (`/thumb/{path}`, see below), or a package preview
   (`/prev/{id}`), or `null`. `images` are the full-size originals.
 - `latest` is the newest version on the Asset Store, or `null` when unknown. `newer` is true when it is newer than
-  the newest package here (also for a re-upload under the same version name).
+  the newest package here (also for a re-upload under the same version name). `checked` is when Curator last read
+  the store page (ms since 1970).
 
 ### `GET /api/asset/{id}`
 
@@ -349,8 +351,11 @@ Rescans the library. Job: `Scanning library`. `GET /api/summary` shows who start
 
 ### `POST /api/asset/{id}/recheck`
 
-Looks the asset's products up on the Asset Store now, ignoring the weekly cache, and returns the updated asset
-(with its new `latest`). Takes a few seconds. Fails with `--offline` or for assets not from the store.
+Reads the asset's folder again first (new, changed and removed packages, as a scan would), so a package swapped by
+hand shows without waiting for the daily scan. Then looks its products up on the Asset Store now, ignoring the
+weekly cache, and returns the updated asset (with its new `latest`). Takes a few seconds. Fails while a scan is
+running, when the store doesn't answer (the cached answer stays), with `--offline` (after re-reading the folder), or
+for assets not from the store.
 
 ### `GET /api/settings`
 
@@ -389,6 +394,13 @@ HTTPS address on Unity's own sites. `replaces` lists the file names of the `Info
 
 Marks every product's store answer stale; the job's rescan then looks each one up again, one request per second,
 with progress in `scan`. Fails with `--offline`. Job: `Re-checking the Asset Store`.
+
+### `POST /api/asset/{id}/delete-package`
+
+Body `{"path": "Systems/FPS Engine/FPS Engine v1.3.2.unitypackage"}`. Deletes that package file for good, then
+reads the asset's folder again. Only a package listed in that asset's `packages`, never its last one; fails while
+a scan or a job runs. Recorded in `moves.log` as `{"deleted": path, "at": ms, "by": user}` (no run, so it can't be
+undone). Returns `{"ok": true}`.
 
 ## Users
 

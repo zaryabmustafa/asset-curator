@@ -48,6 +48,7 @@ can.
 | Re-check one asset on the Asset Store | | yes | yes |
 | Preview, apply or discard a whole-library re-sort | | | yes |
 | Undo a run | | | yes |
+| Delete an older version of an asset (for good) | | | yes |
 | **Scan now** | | | yes |
 | **Settings**: automatic inbox filing, folder map, Asset Store re-checks, store covers and their preview | | | yes |
 | Manage users | | | yes |

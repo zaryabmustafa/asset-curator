@@ -21,7 +21,7 @@ Only the [latest release](https://github.com/zaryabmustafa/asset-curator/release
 
 - **Files on disk.** Curator must only move what a person or the inbox rules asked for, log every move so it can be
   undone, and never delete library files except the `Info` images that store covers replace (only when an admin turns
-  that on). Anything that makes it delete or overwrite something else, lose data in a move across mounts, or move
+  that on) and an older package of an asset an admin deletes in the detail panel. Anything that makes it delete or overwrite something else, lose data in a move across mounts, or move
   files outside the library is in scope. See [What Curator changes on disk](docs/organizing.md#what-curator-changes-on-disk).
 - **Paths from outside.** Paths in API requests, inside packages and archives, in `moves.log` and in the folder map
   must stay inside the library (`under()`), including through symlinks and Windows path forms.

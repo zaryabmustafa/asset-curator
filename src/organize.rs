@@ -1,6 +1,7 @@
 //! Sorting the library into Asset Store categories: store lookups, plan, apply, undo, watch.
-//! Packages and files are never deleted: exact duplicates go to _Duplicates/, every rename is logged in moves.log.
-//! The one exception is cover art: a store cover replaces the older Info images in an asset's folder.
+//! Packages and files are never deleted by Curator itself: exact duplicates go to _Duplicates/, every rename is
+//! logged in moves.log. The exceptions: a store cover replaces the older Info images in an asset's folder (when
+//! turned on), and delete_package removes an older version an Admin asked to delete.
 use crate::core::*;
 use anyhow::Result;
 use rusqlite::{params, Connection};
@@ -176,11 +177,26 @@ pub fn recheck_store(db: &Connection, ids: &[String]) -> Result<()> {
     if OFFLINE.load(std::sync::atomic::Ordering::Relaxed) {
         anyhow::bail!("Curator is running with --offline, so it can't reach the Asset Store");
     }
+    let checked = |id: &String| -> f64 {
+        db.query_row("select checked from store_cats where id=?", [id], |r| r.get(0))
+            .unwrap_or(0.0)
+    };
+    let mut failed = false;
     for id in ids {
+        let before = checked(id);
         db.execute("update store_cats set checked=0 where id=?", [id])?;
         store_category(db, id, true);
+        if checked(id) == 0.0 {
+            // no answer: keep the old check time, so the page still says how fresh the cached version is
+            db.execute("update store_cats set checked=? where id=?", params![before, id])?;
+            failed = true;
+        }
     }
-    refresh_latest(db)
+    refresh_latest(db)?;
+    if failed {
+        anyhow::bail!("the Asset Store didn't answer; try again later");
+    }
+    Ok(())
 }
 
 /// Re-read store pages older than a week for every Asset Store package (categories, cover URLs, latest versions);
@@ -409,6 +425,7 @@ pub fn plan(
     online: bool,
 ) -> (Vec<Move>, Vec<Note>) {
     let fmap = folder_map(data);
+    let homes = homes(db, inbox);
     let now = now_secs();
     let (mut moves, mut notes) = (Vec::new(), Vec::new());
     for a in classify(root, Some(start), inbox) {
@@ -431,92 +448,103 @@ pub fn plan(
                 .unwrap_or(0)
         };
         let main = ids.iter().max_by_key(|(_, m)| version_id(m)).map(|(i, _)| i);
+        // another version of a product the library already holds joins that folder, wherever it is
+        let home = main
+            .filter(|_| in_dir(&a.path, inbox))
+            .and_then(|m| homes.get(m.as_str()));
         let store_cat = main
             .and_then(|m| looked[m].0.clone())
             .or_else(|| looked.values().find_map(|l| l.0.clone()));
-        let (cat, name) = match store_cat {
-            Some(c) => (
-                c,
-                main.and_then(|m| ids[m]["title"].as_str())
-                    .map_or(a.name.clone(), String::from),
-            ),
-            None => {
-                if a.category.first().is_some_and(|c| STORE_TOPS.contains(&c.as_str())) {
-                    continue; // already sorted earlier
-                }
-                let parts: Vec<&str> = a.path.split('/').collect(); // own name counts: a whole old folder can be one asset
-                let mapped = folder_category(&fmap, &parts);
-                if mapped == Some(None) {
-                    continue;
-                }
-                // a preview doesn't go online or decompress packages: it says what it's waiting for instead
-                let asked = |i: &String| {
-                    db.query_row("select 1 from store_cats where id=?", [i], |_| Ok(()))
-                        .is_ok()
-                };
-                if !online && !ids.is_empty() && !ids.keys().any(asked) {
-                    notes.push(Note {
-                        path: a.path.clone(),
-                        why: "Asset Store not looked up yet; the scan does it".into(),
-                    });
-                    continue;
-                }
-                let indexed = |p: &String| {
-                    db.query_row("select 1 from packages where path=?", [p], |_| Ok(()))
-                        .is_ok()
-                };
-                if !online && !pkgs.iter().all(indexed) {
-                    notes.push(Note {
-                        path: a.path.clone(),
-                        why: "not read yet; the scan is getting to it".into(),
-                    });
-                    continue;
-                }
-                let why = if ids.is_empty() {
-                    "not on the Asset Store"
-                } else {
-                    "store category unknown"
-                };
-                let cat = match mapped.flatten() {
-                    Some(c) => {
+        let dst = if let Some(h) = home {
+            notes.push(Note {
+                path: a.path.clone(),
+                why: format!("another version of what's in {h}, so it goes there"),
+            });
+            h.clone()
+        } else {
+            let (cat, name) = match store_cat {
+                Some(c) => (
+                    c,
+                    main.and_then(|m| ids[m]["title"].as_str())
+                        .map_or(a.name.clone(), String::from),
+                ),
+                None => {
+                    if a.category.first().is_some_and(|c| STORE_TOPS.contains(&c.as_str())) {
+                        continue; // already sorted earlier
+                    }
+                    let parts: Vec<&str> = a.path.split('/').collect(); // own name counts: a whole old folder can be one asset
+                    let mapped = folder_category(&fmap, &parts);
+                    if mapped == Some(None) {
+                        continue;
+                    }
+                    // a preview doesn't go online or decompress packages: it says what it's waiting for instead
+                    let asked = |i: &String| {
+                        db.query_row("select 1 from store_cats where id=?", [i], |_| Ok(()))
+                            .is_ok()
+                    };
+                    if !online && !ids.is_empty() && !ids.keys().any(asked) {
                         notes.push(Note {
                             path: a.path.clone(),
-                            why: format!("{why}, sorted by its old folder"),
+                            why: "Asset Store not looked up yet; the scan does it".into(),
                         });
-                        c
+                        continue;
                     }
-                    None => match content_category(
-                        root,
-                        db,
-                        &pkgs,
-                        &a.loose.iter().map(|l| l.path.clone()).collect::<Vec<_>>(),
-                        online,
-                    ) {
+                    let indexed = |p: &String| {
+                        db.query_row("select 1 from packages where path=?", [p], |_| Ok(()))
+                            .is_ok()
+                    };
+                    if !online && !pkgs.iter().all(indexed) {
+                        notes.push(Note {
+                            path: a.path.clone(),
+                            why: "not read yet; the scan is getting to it".into(),
+                        });
+                        continue;
+                    }
+                    let why = if ids.is_empty() {
+                        "not on the Asset Store"
+                    } else {
+                        "store category unknown"
+                    };
+                    let cat = match mapped.flatten() {
                         Some(c) => {
                             notes.push(Note {
                                 path: a.path.clone(),
-                                why: format!("{why}, sorted by contents"),
+                                why: format!("{why}, sorted by its old folder"),
                             });
                             c
                         }
-                        None => {
-                            notes.push(Note {
-                                path: a.path.clone(),
-                                why: format!("{why}, can't tell what it is"),
-                            });
-                            vec![REVIEW.into()]
-                        }
-                    },
-                };
-                (cat, a.name.clone())
-            }
+                        None => match content_category(
+                            root,
+                            db,
+                            &pkgs,
+                            &a.loose.iter().map(|l| l.path.clone()).collect::<Vec<_>>(),
+                            online,
+                        ) {
+                            Some(c) => {
+                                notes.push(Note {
+                                    path: a.path.clone(),
+                                    why: format!("{why}, sorted by contents"),
+                                });
+                                c
+                            }
+                            None => {
+                                notes.push(Note {
+                                    path: a.path.clone(),
+                                    why: format!("{why}, can't tell what it is"),
+                                });
+                                vec![REVIEW.into()]
+                            }
+                        },
+                    };
+                    (cat, a.name.clone())
+                }
+            };
+            cat.iter()
+                .map(|c| safe(c))
+                .chain([safe(&name)])
+                .collect::<Vec<_>>()
+                .join("/")
         };
-        let dst = cat
-            .iter()
-            .map(|c| safe(c))
-            .chain([safe(&name)])
-            .collect::<Vec<_>>()
-            .join("/");
         let here = if a.kind == "folder" {
             a.path.as_str()
         } else {
@@ -564,6 +592,65 @@ pub fn plan(
         });
     }
     (moves, notes)
+}
+
+/// Where each store product already lives: the asset folder with its newest version (same order as an asset's
+/// packages), outside the inbox, Needs review and _Duplicates. From the index, so a folder the scan hasn't seen
+/// yet doesn't count.
+fn homes(db: &Connection, inbox: &str) -> HashMap<String, String> {
+    let mut best: HashMap<String, (&Package, String)> = HashMap::new();
+    let assets = load_assets(db).unwrap_or_default();
+    for a in &assets {
+        if a.kind != "folder" || [inbox, REVIEW, "_Duplicates"].iter().any(|t| in_dir(&a.path, t)) {
+            continue;
+        }
+        for p in &a.packages {
+            if let Some(id) = p.store.as_ref().and_then(store_id) {
+                if best.get(&id).is_none_or(|(b, _)| newer(p, b)) {
+                    best.insert(id, (p, a.path.clone()));
+                }
+            }
+        }
+    }
+    best.into_iter().map(|(id, (_, path))| (id, path)).collect()
+}
+
+/// Whether library path `path` is inside folder `dir`.
+pub fn in_dir(path: &str, dir: &str) -> bool {
+    path.strip_prefix(dir).is_some_and(|r| r.starts_with('/'))
+}
+
+/// Delete one package of an asset for good: an older version someone no longer wants, asked for in the
+/// inspector. Only a package the index lists for that asset, never its last one, and not while a scan or a job
+/// runs. Recorded in moves.log without a run, so undo and the Log view pass it by. `full` went through under().
+pub fn delete_package(
+    root: &Path,
+    data: &Path,
+    inbox: &str,
+    asset: &Asset,
+    path: &str,
+    full: &Path,
+    by: &str,
+) -> Result<()> {
+    if !asset.packages.iter().any(|p| p.path == path) {
+        anyhow::bail!("that package isn't part of this asset");
+    }
+    if asset.packages.len() < 2 {
+        anyhow::bail!("this is the asset's only package");
+    }
+    if JOB_RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
+        anyhow::bail!("another job is running; try again when it finishes");
+    }
+    // under the scan lock: refused while a scan runs, and none starts before the index has caught up
+    rescan_asset(root, data, inbox, &asset.path, || {
+        fs::remove_file(full)?;
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(data.join("moves.log"))?;
+        writeln!(f, "{}", json!({"deleted": path, "at": now_ms(), "by": by}))?;
+        Ok(())
+    })
 }
 
 /// `p`, or the first free "name (2)", "name (3)", ... beside it. Files keep their extension ("a (2).png"); folders

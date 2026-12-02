@@ -44,6 +44,16 @@ fn tree(root: &Path) -> Vec<String> {
     v
 }
 
+/// Other tests' scans share the one-scan-at-a-time lock, and one-asset re-reads refuse to wait for it: retry.
+fn when_no_scan<T>(f: impl Fn() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    loop {
+        match f() {
+            Err(e) if e.to_string().contains("running") => std::thread::sleep(std::time::Duration::from_millis(50)),
+            r => return r,
+        }
+    }
+}
+
 fn touch(p: &Path) {
     fs::create_dir_all(p.parent().unwrap()).unwrap();
     fs::write(p, b"").unwrap();
@@ -127,29 +137,11 @@ fn organize_scan_undo() {
     let t = tempfile::tempdir().unwrap();
     let (root, data) = (t.path().join("lib"), t.path().join("data"));
     fs::create_dir_all(root.join("_Unsorted/Drop Folder")).unwrap();
-    fs::create_dir_all(root.join("Old/Horse")).unwrap();
     fake_unitypackage(
         &root.join("_Unsorted/Horse v1.2.unitypackage"),
         serde_json::json!({"link": {"id": "123"}, "title": "Horse: Deluxe", "version_id": "5", "version": "1.3"}),
     );
     fake_unitypackage(&root.join("_Unsorted/Mine.unitypackage"), serde_json::json!({}));
-    fs::copy(
-        root.join("_Unsorted/Horse v1.2.unitypackage"),
-        root.join("Old/Horse/Horse v1.2.unitypackage"),
-    )
-    .unwrap();
-    // identical mtime as well, so the copy is an exact duplicate
-    let m = fs::metadata(root.join("_Unsorted/Horse v1.2.unitypackage"))
-        .unwrap()
-        .modified()
-        .unwrap();
-    fs::File::options()
-        .write(true)
-        .open(root.join("Old/Horse/Horse v1.2.unitypackage"))
-        .unwrap()
-        .set_modified(m)
-        .unwrap();
-    touch(&root.join("Old/Horse/Info.PNG"));
     let before = tree(&root);
 
     // seed the store cache instead of hitting the network; map old folders
@@ -166,7 +158,7 @@ fn organize_scan_undo() {
     assert_eq!(
         db.query_row("select count(*) from files", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        9
+        6
     );
     let hits: i64 = db
         .query_row(
@@ -175,19 +167,7 @@ fn organize_scan_undo() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(hits, 3, "trigram search finds substrings");
-
-    // covers: off by default; the preview lists the folder and the Info image a replacement would delete
-    assert!(!organize::replace_covers(&db));
-    let preview = organize::cover_preview(&db).unwrap();
-    let horse = preview
-        .iter()
-        .find(|p| p["path"] == "Old/Horse")
-        .expect("store folder needs a cover");
-    assert_eq!(horse["replaces"], serde_json::json!(["Info.PNG"]));
-    assert!(horse["cover"].is_null(), "no cover URL cached yet");
-    assert!(organize::needs_cover("folder", &["A/Info.png".into()]));
-    assert!(!organize::needs_cover("folder", &["A/Info.jpg".into()]));
+    assert_eq!(hits, 2, "trigram search finds substrings");
 
     let dry = organize::organize(&root, &data, "_Unsorted", false, false, 0.0, "test").unwrap();
     assert_eq!((dry.moves.len(), dry.done), (2, 0));
@@ -204,12 +184,37 @@ fn organize_scan_undo() {
         tree(&root),
         [
             "3D/Mine/Mine.unitypackage",
-            "Old/Horse/Horse v1.2.unitypackage",
-            "Old/Horse/Info.PNG",
             "Tools/Behavior AI/Horse Deluxe/Horse v1.3.unitypackage"
         ],
         "renamed to the version inside as it moved"
     );
+
+    // an old folder holding an exact copy under an outdated name (same mtime too)
+    let old = root.join("Old/Horse/Horse v1.2.unitypackage");
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    let src = root.join("Tools/Behavior AI/Horse Deluxe/Horse v1.3.unitypackage");
+    fs::copy(&src, &old).unwrap();
+    let m = fs::metadata(&src).unwrap().modified().unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(m)
+        .unwrap();
+    touch(&root.join("Old/Horse/Info.PNG"));
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+
+    // covers: off by default; the preview lists the folder and the Info image a replacement would delete
+    assert!(!organize::replace_covers(&db));
+    let preview = organize::cover_preview(&db).unwrap();
+    let horse = preview
+        .iter()
+        .find(|p| p["path"] == "Old/Horse")
+        .expect("store folder needs a cover");
+    assert_eq!(horse["replaces"], serde_json::json!(["Info.PNG"]));
+    assert!(horse["cover"].is_null(), "no cover URL cached yet");
+    assert!(organize::needs_cover("folder", &["A/Info.png".into()]));
+    assert!(!organize::needs_cover("folder", &["A/Info.jpg".into()]));
 
     // whole library: old folder merges into the same product's folder, its exact copy goes to _Duplicates;
     // old folders map by folders.json; own folders untouched; unknowns -> _Needs Review
@@ -262,6 +267,8 @@ fn organize_scan_undo() {
     organize::undo(&root, &data, None, "test").unwrap();
     let mut expected = before.clone();
     expected.extend([
+        "Old/Horse/Horse v1.2.unitypackage".into(),
+        "Old/Horse/Info.PNG".into(),
         "Custom Packages/Ours.unitypackage".into(),
         "Sounds/Rain/rain.wav".into(),
         "Unsorted/Weird/readme.txt".into(),
@@ -864,6 +871,152 @@ fn plain_tar_and_broken_packages() {
     core::open_db(&data).unwrap();
     let m: f64 = db.query_row("select mtime from packages", [], |r| r.get(0)).unwrap();
     assert_eq!(m, -1.0);
+}
+
+#[test]
+fn rescan_one_asset_after_a_package_is_swapped_by_hand() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    let pkg = |n: &str, v: &str| {
+        fake_unitypackage(
+            &root.join(format!("Systems/{n}/{n} v{v}.unitypackage")),
+            serde_json::json!({"version": v}),
+        )
+    };
+    pkg("FPS", "1.3.2");
+    touch(&root.join("Systems/FPS/Info.png"));
+    pkg("Other", "2.0");
+    touch(&root.join("Systems/Other/Info.png"));
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    let db = core::connect(&data).unwrap();
+    let asset = |name: &str| {
+        core::load_assets(&db)
+            .unwrap()
+            .into_iter()
+            .find(|a| a.name == name)
+            .unwrap()
+    };
+    let other = serde_json::to_string(&asset("Other")).unwrap();
+
+    fs::remove_file(root.join("Systems/FPS/FPS v1.3.2.unitypackage")).unwrap();
+    pkg("FPS", "1.6.2");
+    let rescan = |p: &str| when_no_scan(|| core::rescan_asset(&root, &data, "_Unsorted", p, || Ok(())));
+    rescan("Systems/FPS").unwrap();
+
+    let a = asset("FPS");
+    assert_eq!(a.version, "1.6.2");
+    assert_eq!(a.packages.len(), 1);
+    assert_eq!(a.category, ["Systems"]);
+    assert_eq!(a.images, ["/lib/Systems/FPS/Info.png"]);
+    let n = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(n("select count(*) from packages where path like '%1.3.2%'"), 0);
+    assert_eq!(n("select count(*) from files where pkg like '%1.3.2%'"), 0);
+    assert_eq!(n("select count(*) from files where pkg like '%1.6.2%'"), 3);
+    assert_eq!(serde_json::to_string(&asset("Other")).unwrap(), other); // the rest is left alone
+    assert!(rescan("Systems/Gone")
+        .unwrap_err()
+        .to_string()
+        .contains("moved or now belongs to another asset"));
+}
+
+#[test]
+fn a_new_version_joins_the_folder_that_holds_the_product() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    let meta =
+        |vid: &str, v: &str| serde_json::json!({"id": "77", "title": "FPS Engine", "version_id": vid, "version": v});
+    // the old copy sits in an old-style folder, not where the store category says now (Templates/Systems)
+    fake_unitypackage(
+        &root.join("Systems/FPS Engine/FPS Engine v1.3.2.unitypackage"),
+        meta("1", "1.3.2"),
+    );
+    // an even older version elsewhere, copied in later (newer file time): the newest version picks the folder
+    fake_unitypackage(
+        &root.join("Old Stuff/FPS Engine/FPS Engine v1.0.unitypackage"),
+        meta("0", "1.0"),
+    );
+    let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    fs::File::options()
+        .write(true)
+        .open(root.join("Systems/FPS Engine/FPS Engine v1.3.2.unitypackage"))
+        .unwrap()
+        .set_modified(two_hours_ago)
+        .unwrap();
+    let db = core::open_db(&data).unwrap();
+    db.execute(
+        "insert into store_cats(id,cat,image,checked,latest) values('77','[\"Templates\",\"Systems\"]',null,1e15,'{}')",
+        [],
+    )
+    .unwrap();
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+
+    fake_unitypackage(&root.join("_Unsorted/FPS Engine.unitypackage"), meta("2", "1.6.2"));
+    // older on disk than the old version: the version decides which one is newest, not the file time
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    fs::File::options()
+        .write(true)
+        .open(root.join("_Unsorted/FPS Engine.unitypackage"))
+        .unwrap()
+        .set_modified(hour_ago)
+        .unwrap();
+    let run = organize::organize(&root, &data, "_Unsorted", false, true, 0.0, "test").unwrap();
+    assert_eq!(run.done, 1);
+    assert_eq!(
+        tree(&root),
+        [
+            "Old Stuff/FPS Engine/FPS Engine v1.0.unitypackage",
+            "Systems/FPS Engine/FPS Engine v1.3.2.unitypackage",
+            "Systems/FPS Engine/FPS Engine v1.6.2.unitypackage"
+        ],
+        "beside the newest version it had, renamed to its version"
+    );
+    fs::remove_dir_all(root.join("Old Stuff")).unwrap();
+
+    // two versions without an image are still one asset, not a dump of two
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    let assets = core::load_assets(&db).unwrap();
+    assert_eq!(assets.len(), 1);
+    let a = &assets[0];
+    assert_eq!(
+        (a.kind.as_str(), a.version.as_str(), a.packages.len()),
+        ("folder", "1.6.2", 2)
+    );
+    assert!(
+        a.packages[1].path.ends_with("v1.3.2.unitypackage"),
+        "the older version is listed second"
+    );
+    touch(&root.join("Unsorted/Foo v1.0.unitypackage"));
+    touch(&root.join("Unsorted/Bar v2.0.unitypackage"));
+    assert_eq!(
+        core::classify(&root, None, "_Unsorted")
+            .iter()
+            .filter(|f| f.path.starts_with("Unsorted"))
+            .count(),
+        2,
+        "different products in one folder stay separate"
+    );
+    fs::remove_dir_all(root.join("Unsorted")).unwrap();
+
+    // deleting an older version: only this asset's packages, never the last one; logged, index follows
+    let old = "Systems/FPS Engine/FPS Engine v1.3.2.unitypackage";
+    let del = |p: &str, a: &core::Asset| {
+        when_no_scan(|| organize::delete_package(&root, &data, "_Unsorted", a, p, &root.join(p), "test"))
+    };
+    assert!(del("Systems/Other.unitypackage", a).is_err());
+    del(old, a).unwrap();
+    assert!(!root.join(old).exists());
+    let a = core::load_assets(&db).unwrap().remove(0);
+    assert_eq!(a.packages.len(), 1);
+    assert!(del(&a.packages[0].path.clone(), &a)
+        .unwrap_err()
+        .to_string()
+        .contains("only package"));
+    let log = organize::read_log(&data);
+    assert_eq!(log.last().unwrap()["deleted"], old);
+    assert!(
+        organize::undo(&root, &data, None, "test").is_ok(),
+        "undo passes the deletion by"
+    );
 }
 
 #[test]
