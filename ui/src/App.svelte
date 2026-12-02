@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte'
+  import { slide } from 'svelte/transition'
   import Icon from './Icon.svelte'
   import Mark from './Mark.svelte'
   import Library from './Library.svelte'
@@ -28,6 +29,17 @@
   const can = $derived({ edit: me?.role === 'editor' || me?.role === 'admin', admin: me?.role === 'admin' })
   signedOut.handler = () => (me = null)
   let theme = $state(applyTheme()) // 'light' | 'dark', what is showing now
+  const still = matchMedia('(prefers-reduced-motion: reduce)')
+  // the whole page crossfades between themes where the browser can, instead of flashing
+  const swapTheme = () => {
+    const root = document.documentElement
+    root.classList.add('swap') // no colour easing: everything changes in the same frame
+    const go = () => {
+      theme = setTheme(other) // a view transition calls this a frame later, so the class comes off after it
+      requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('swap')))
+    }
+    document.startViewTransition && !still.matches ? document.startViewTransition(go) : go()
+  }
   const other = $derived(theme === 'dark' ? 'light' : 'dark')
   async function signOut() {
     await send('/api/logout').catch(() => {})
@@ -157,7 +169,7 @@
               <a href={href('/c/' + c.path)}><span class="nm">{c.path}</span><span class="cnt">{c.count}</span></a>
             </div>
             {#if subs.length && open[c.path]}
-              <ul class="subs">
+              <ul class="subs" in:slide={{ duration: still.matches ? 0 : 180 }} out:slide={{ duration: still.matches ? 0 : 110 }}>
                 {#each subs as s (s.path)}
                   <li><a class="ct sub" class:on={route.path === '/c/' + s.path} href={href('/c/' + s.path)}>
                     <span class="nm">{s.path.slice(c.path.length + 1)}</span><span class="cnt">{s.count}</span></a></li>
@@ -210,7 +222,7 @@
           <span class="id"><b>Local mode</b><small>No sign-in</small></span>
         </span>
       {/if}
-      <button class="ib" onclick={() => (theme = setTheme(other))} title="Switch to {other} theme" aria-label="Switch to {other} theme">
+      <button class="ib" onclick={swapTheme} title="Switch to {other} theme" aria-label="Switch to {other} theme">
         <Icon name={other === 'dark' ? 'moon' : 'sun'} /></button>
       {#if me.signin}<button class="ib" onclick={signOut} title="Sign out" aria-label="Sign out"><Icon name="logout" /></button>{/if}
     </div>

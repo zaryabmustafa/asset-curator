@@ -204,6 +204,10 @@
     border: 1px solid var(--slice-strong); background: var(--paper); display: flex; flex-direction: column; color: var(--txt); }
   .mv:not([open]) { display: none; }
   .mv::backdrop { background: #14151899; }
+  /* arrives over a dimming page (clientWidth, which sizes the canvas, ignores the scale) */
+  .mv[open], .mv[open]::backdrop { animation: fade .18s ease-out; }
+  @media (prefers-reduced-motion: no-preference) { .mv[open] { animation: mv-in .28s var(--out); } }
+  @keyframes mv-in { from { opacity: 0; scale: .98; } }
   header { display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--slice); }
   .ttl { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 12px; }
   .ttl b { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

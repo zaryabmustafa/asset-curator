@@ -169,6 +169,10 @@
     border: 0; background: var(--ink); display: flex; align-items: center; justify-content: center; overflow: hidden; cursor: zoom-out; }
   .lb:not([open]) { display: none; }
   .lb::backdrop { background: transparent; }
+  /* the ink comes up, then the image settles into it */
+  .lb[open] { animation: fade .18s ease-out; }
+  @media (prefers-reduced-motion: no-preference) { .lb[open] img { animation: lb-img .32s var(--out); } }
+  @keyframes lb-img { from { opacity: 0; scale: .96; } }
   .lb img { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; cursor: default; }
   .lb .btn { position: absolute; width: 36px; padding: 0; background: var(--ink-2); border-color: var(--ink-3); color: var(--bone); }
   .lb .btn:hover { background: var(--ink-3); }
