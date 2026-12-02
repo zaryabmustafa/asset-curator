@@ -77,10 +77,20 @@ enum Cmd {
         #[arg(long, default_value_t = 60)]
         every: u64,
     },
+    /// Exit 0 if `serve` on this machine answers (for a container HEALTHCHECK)
+    Health {
+        #[arg(long, env = "CURATOR_HOST", default_value = "127.0.0.1")]
+        host: String,
+        #[arg(long, env = "CURATOR_PORT", default_value_t = 8777)]
+        port: u16,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
     let mut c = Cli::parse();
+    if let Cmd::Health { host, port } = &c.cmd {
+        return server::health(host, *port); // before the library checks: it only asks the server
+    }
     organize::OFFLINE.store(c.offline, std::sync::atomic::Ordering::Relaxed);
     let root = c
         .root
@@ -124,6 +134,7 @@ fn main() -> anyhow::Result<()> {
         Cmd::Undo { run } => {
             organize::undo(&root, &c.data, run.as_deref(), "cli")?;
         }
+        Cmd::Health { .. } => unreachable!("handled above"),
         Cmd::Watch { every } => organize::watch(
             &root,
             &c.data,

@@ -151,6 +151,7 @@ pub fn run(cfg: Config, host: &str, port: u16) -> Result<()> {
         .route("/api/materials", get(materials))
         .route_layer(middleware::from_fn_with_state(app.clone(), need_viewer));
     let router = Router::new()
+        .route("/healthz", get(healthz))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/me", get(me))
@@ -169,6 +170,37 @@ pub fn run(cfg: Config, host: &str, port: u16) -> Result<()> {
         println!("Curator on http://{host}:{port}");
         axum::serve(l, router.into_make_service_with_connect_info::<SocketAddr>()).await
     })?;
+    Ok(())
+}
+
+/// For `curator health` and Docker's HEALTHCHECK: no sign-in, 200 "ok" while the server answers and its index
+/// opens, 503 otherwise. Says nothing about the library.
+async fn healthz(State(a): S) -> Response {
+    match blocking(move || Ok(db(&a)?.query_row("select 1", [], |r| r.get::<_, i64>(0))?)).await {
+        Ok(_) => "ok".into_response(),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "index unavailable").into_response(),
+    }
+}
+
+/// Ask a running `serve` on this machine whether it is healthy; for a container HEALTHCHECK (the image has no
+/// curl). A server listening on every address (0.0.0.0, ::) is asked on loopback.
+pub fn health(host: &str, port: u16) -> Result<()> {
+    let host = match host {
+        "0.0.0.0" | "" => "127.0.0.1",
+        "::" | "[::]" => "[::1]",
+        h if h.contains(':') && !h.starts_with('[') => return health(&format!("[{h}]"), port),
+        h => h,
+    };
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(5)))
+        .build()
+        .into();
+    let body = agent
+        .get(&format!("http://{host}:{port}/healthz"))
+        .call()?
+        .body_mut()
+        .read_to_string()?;
+    println!("{body}");
     Ok(())
 }
 
