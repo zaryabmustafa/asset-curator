@@ -184,15 +184,15 @@ fn organize_scan_undo() {
         tree(&root),
         [
             "3D/Mine/Mine.unitypackage",
-            "Tools/Behavior AI/Horse Deluxe/Horse v1.3.unitypackage"
+            "Tools/Behavior AI/Horse Deluxe/Horse Deluxe v1.3.unitypackage"
         ],
-        "renamed to the version inside as it moved"
+        "renamed to the store title and version as it moved"
     );
 
     // an old folder holding an exact copy under an outdated name (same mtime too)
     let old = root.join("Old/Horse/Horse v1.2.unitypackage");
     fs::create_dir_all(old.parent().unwrap()).unwrap();
-    let src = root.join("Tools/Behavior AI/Horse Deluxe/Horse v1.3.unitypackage");
+    let src = root.join("Tools/Behavior AI/Horse Deluxe/Horse Deluxe v1.3.unitypackage");
     fs::copy(&src, &old).unwrap();
     let m = fs::metadata(&src).unwrap().modified().unwrap();
     fs::File::options()
@@ -229,9 +229,9 @@ fn organize_scan_undo() {
             "3D/Mine/Mine.unitypackage",
             "Audio/Rain/rain.wav",
             "Custom Packages/Ours.unitypackage",
-            "Tools/Behavior AI/Horse Deluxe/Horse v1.3.unitypackage",
+            "Tools/Behavior AI/Horse Deluxe/Horse Deluxe v1.3.unitypackage",
             "Tools/Behavior AI/Horse Deluxe/Info.PNG",
-            "_Duplicates/Old/Horse/Horse v1.3.unitypackage",
+            "_Duplicates/Old/Horse/Horse Deluxe v1.3.unitypackage",
             "_Needs Review/Weird/readme.txt"
         ]
     );
@@ -258,7 +258,7 @@ fn organize_scan_undo() {
         [
             "3D/Mine/Mine.unitypackage",
             "Custom Packages/Ours.unitypackage",
-            "Tools/Behavior AI/Horse Deluxe/Horse v1.3.unitypackage"
+            "Tools/Behavior AI/Horse Deluxe/Horse Deluxe v1.3.unitypackage"
         ]
     );
 
@@ -309,6 +309,52 @@ fn versions() {
         organize::fixed_name("Kit v1.2.3.unitypackage", "1.2").as_deref(),
         Some("Kit v1.2.unitypackage"),
         "1.2 inside 1.2.3 is not a match"
+    );
+    // store packages: "<title> v<version>.unitypackage", whatever they were called
+    let fps = serde_json::json!({"title": "FPS Engine", "version": "1.6.2"});
+    let name = |f: &str, m: &serde_json::Value| organize::package_name(f, m);
+    assert_eq!(
+        name("FPS Engine v1.6.2 (04 Nov 2026).unitypackage", &fps).as_deref(),
+        Some("FPS Engine v1.6.2.unitypackage")
+    );
+    assert_eq!(
+        name("fps_engine.UnityPackage", &fps).as_deref(),
+        Some("FPS Engine v1.6.2.unitypackage")
+    );
+    assert_eq!(name("FPS Engine v1.6.2.unitypackage", &fps), None);
+    assert_eq!(
+        name("FPS Engine v1.6.2 (2).unitypackage", &fps),
+        None,
+        "kept apart from a copy"
+    );
+    assert_eq!(
+        name("fps engine V1.6.2.unitypackage", &fps),
+        None,
+        "case only: would collide with itself"
+    );
+    assert_eq!(
+        name(
+            "Horse.unitypackage",
+            &serde_json::json!({"title": "Horse: Deluxe", "version": "1.3"})
+        )
+        .as_deref(),
+        Some("Horse Deluxe v1.3.unitypackage"),
+        "made safe for Windows"
+    );
+    assert_eq!(
+        name("Pack 1.0.zip", &fps).as_deref(),
+        Some("Pack 1.6.2.zip"),
+        "not a unitypackage: only its version is corrected"
+    );
+    assert_eq!(
+        name("Kit v1.0.unitypackage", &serde_json::json!({"version": "1.2"})).as_deref(),
+        Some("Kit v1.2.unitypackage"),
+        "no title: only its version is corrected"
+    );
+    assert_eq!(
+        name("Kit.unitypackage", &serde_json::json!({"title": "Kit"})),
+        None,
+        "no version"
     );
     let html = r#"{"id":"87744","productId":"2749","currentVersion":{"type":"id","id":["ProductVersion","1266074"]},"x":1} ... "1266074":{"id":"1266074","name":"5.4.7","publishedDate":"2026-08-29T17:22:10Z","__typename":"ProductVersion"}"#;
     let v = organize::latest_version(html, "87744").unwrap();
@@ -1065,6 +1111,50 @@ fn seven_zip_archives_are_read() {
     // a damaged one is an error, not an empty package
     fs::write(root.join("3D/Bad.7z"), b"7z\xbc\xaf\x27\x1c not really").unwrap();
     assert!(core::package_files(&root.join("3D/Bad.7z"), false).is_err());
+}
+
+#[test]
+fn recheck_renames_a_hand_placed_package() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    let odd = "Systems/FPS Engine/FPS Engine v1.6.2 (04 Nov 2026).unitypackage";
+    fake_unitypackage(
+        &root.join(odd),
+        serde_json::json!({"id": "77", "title": "FPS Engine", "version": "1.6.2", "version_id": "2"}),
+    );
+    touch(&root.join("Systems/FPS Engine/Info.png"));
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    let db = core::connect(&data).unwrap();
+    let asset = core::load_assets(&db).unwrap().remove(0);
+    let ids = |pkg: &str| {
+        db.prepare("select id from files where pkg=? order by id")
+            .unwrap()
+            .query_map([pkg], |r| r.get::<_, i64>(0))
+            .unwrap()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+    let before = ids(odd);
+    assert_eq!(before.len(), 3);
+
+    when_no_scan(|| {
+        core::rescan_asset(&root, &data, "_Unsorted", &asset.path, || {
+            organize::rename_packages(&root, &data, "_Unsorted", &asset, "test")
+        })
+    })
+    .unwrap();
+    let good = "Systems/FPS Engine/FPS Engine v1.6.2.unitypackage";
+    assert_eq!(tree(&root), [good, "Systems/FPS Engine/Info.png"]);
+    let a = core::load_assets(&db).unwrap().remove(0);
+    assert_eq!(a.packages[0].path, good);
+    assert_eq!(ids(good), before, "renamed, not read again");
+    let log = organize::read_log(&data);
+    assert_eq!(
+        (log[0]["trigger"].as_str(), log[0]["src"].as_str()),
+        (Some("recheck"), Some(odd))
+    );
+    organize::undo(&root, &data, None, "test").unwrap();
+    assert!(root.join(odd).exists(), "undo brings the old name back");
 }
 
 #[test]

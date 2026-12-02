@@ -59,6 +59,7 @@ What the image sets for you:
 | Command | `serve --watch` |
 | User | `99:100` (`nobody:users` on Unraid); `user:` in the compose file overrides it |
 | Port | `8777` |
+| Health check | `curator health` every 30 s (asks the server for `/healthz`), so Docker and Unraid show *healthy* |
 
 Because the container listens on `0.0.0.0`, Curator refuses to start without `CURATOR_ADMIN_PASSWORD`, and also
 while it is still `change-me-please` or another example password. See [Users and security](users-and-security.md).

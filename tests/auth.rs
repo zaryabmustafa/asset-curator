@@ -98,3 +98,37 @@ fn placeholder_admin_passwords() {
     }
     assert!(!auth::is_placeholder_password("correct horse battery staple"));
 }
+
+#[test]
+fn health_check_asks_the_running_server() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    std::fs::create_dir_all(&root).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    assert!(
+        curator::server::health("127.0.0.1", port).is_err(),
+        "nothing listening yet"
+    );
+    let cfg = curator::server::Config {
+        root,
+        data,
+        inbox: "_Unsorted".into(),
+        drop: None,
+        display_root: String::new(),
+        admin: Some(("admin".into(), "a long test password".into())), // sign-in on: /healthz still answers
+        admin_name: None,
+        watch: false,
+        settle: 0.0,
+        workers: 1,
+    };
+    std::thread::spawn(move || curator::server::run(cfg, "127.0.0.1", port));
+    let up = (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        curator::server::health("0.0.0.0", port).is_ok() // a server on every address is asked on loopback
+    });
+    assert!(up, "healthy once serving");
+}

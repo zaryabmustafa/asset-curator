@@ -19,7 +19,7 @@
   const byTop = $derived(Object.entries(Object.groupBy(plan?.moves || [], (m) => m.dst.split('/')[0]))
     .filter(([k]) => k !== '_Needs Review').map(([k, l]) => [k, l.length]).sort((a, b) => b[1] - a[1]))
   const when = (ms) => new Date(+ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
-  const trigger = { inbox: 'Inbox', all: 'Re-sort of whole library', manual: 'Filed by hand' }
+  const trigger = { inbox: 'Inbox', all: 'Re-sort of whole library', manual: 'Filed by hand', recheck: 'Renamed by Re-check' }
 
   async function act(url, body, method) {
     busy = true

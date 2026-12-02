@@ -151,6 +151,7 @@ pub fn run(cfg: Config, host: &str, port: u16) -> Result<()> {
         .route("/api/materials", get(materials))
         .route_layer(middleware::from_fn_with_state(app.clone(), need_viewer));
     let router = Router::new()
+        .route("/healthz", get(healthz))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/me", get(me))
@@ -169,6 +170,37 @@ pub fn run(cfg: Config, host: &str, port: u16) -> Result<()> {
         println!("Curator on http://{host}:{port}");
         axum::serve(l, router.into_make_service_with_connect_info::<SocketAddr>()).await
     })?;
+    Ok(())
+}
+
+/// For `curator health` and Docker's HEALTHCHECK: no sign-in, 200 "ok" while the server answers and its index
+/// opens, 503 otherwise. Says nothing about the library.
+async fn healthz(State(a): S) -> Response {
+    match blocking(move || Ok(db(&a)?.query_row("select 1", [], |r| r.get::<_, i64>(0))?)).await {
+        Ok(_) => "ok".into_response(),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "index unavailable").into_response(),
+    }
+}
+
+/// Ask a running `serve` on this machine whether it is healthy; for a container HEALTHCHECK (the image has no
+/// curl). A server listening on every address (0.0.0.0, ::) is asked on loopback.
+pub fn health(host: &str, port: u16) -> Result<()> {
+    let host = match host {
+        "0.0.0.0" | "" => "127.0.0.1",
+        "::" | "[::]" => "[::1]",
+        h if h.contains(':') && !h.starts_with('[') => return health(&format!("[{h}]"), port),
+        h => h,
+    };
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(5)))
+        .build()
+        .into();
+    let body = agent
+        .get(&format!("http://{host}:{port}/healthz"))
+        .call()?
+        .body_mut()
+        .read_to_string()?;
+    println!("{body}");
     Ok(())
 }
 
@@ -1183,13 +1215,16 @@ async fn settings_save(State(a): S, Json(b): Json<SettingsB>) -> R {
 
 /// Re-read one asset from disk (a package swapped by hand), then look its products up on the store again now (a
 /// few seconds), and return the updated asset.
-async fn asset_recheck(State(a): S, P(id): P<String>) -> R {
+async fn asset_recheck(State(a): S, Extension(me): Extension<User>, P(id): P<String>) -> R {
     let v = blocking(move || {
         let db = db(&a)?;
         let j: String = db.query_row("select json from assets where id=?", [&id], |r| r.get(0))?;
         let asset: core::Asset = serde_json::from_str(&j)?;
         under(&a.cfg.root, &asset.path).ok_or_else(|| anyhow::anyhow!("bad path"))?;
-        core::rescan_asset(&a.cfg.root, &a.cfg.data, &a.cfg.inbox, &asset.path, || Ok(()))?;
+        let (root, data, inbox) = (&a.cfg.root, &a.cfg.data, &a.cfg.inbox);
+        core::rescan_asset(root, data, inbox, &asset.path, || {
+            organize::rename_packages(root, data, inbox, &asset, &me.name)
+        })?;
         let j: String = db.query_row("select json from assets where id=?", [&id], |r| r.get(0))?;
         let asset: core::Asset = serde_json::from_str(&j)?;
         let ids: Vec<String> = asset

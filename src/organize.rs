@@ -406,6 +406,26 @@ pub fn fixed_name(file: &str, version: &str) -> Option<String> {
     Some(format!("{stem}.{ext}"))
 }
 
+/// What a package file should be called, from its header: a .unitypackage with a store title and version is
+/// "<title> v<version>.unitypackage"; anything else keeps its name with only its version corrected (fixed_name).
+/// None when the name is already right; a " (2)" that keeps two copies apart counts as right, and so does a
+/// difference in case only (on Windows and SMB that rename would collide with the file itself).
+pub fn package_name(file: &str, meta: &Value) -> Option<String> {
+    let version = meta["version"].as_str()?;
+    let (stem, ext) = file.rsplit_once('.')?;
+    let title = safe(meta["title"].as_str().unwrap_or(""));
+    if !ext.eq_ignore_ascii_case("unitypackage") || title == "_" || safe(version) == "_" {
+        return fixed_name(file, version);
+    }
+    let want = format!("{title} v{}", safe(version));
+    let numbered = stem.rsplit_once(" (").filter(|(_, n)| {
+        n.strip_suffix(')')
+            .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+    });
+    let base = numbered.map_or(stem, |(b, _)| b);
+    (!base.eq_ignore_ascii_case(&want)).then(|| format!("{want}.unitypackage"))
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Note {
     pub path: String,
@@ -550,14 +570,13 @@ pub fn plan(
         } else {
             a.path.rsplit_once('/').map_or("", |p| p.0)
         };
-        // packages whose filename disagrees with the version recorded inside them get renamed
+        // store packages get "<title> v<version>"; others a corrected version, from what's recorded inside
         let mut fixes: Vec<(String, String)> = Vec::new();
         for p in &pkgs {
-            let version = store_meta(&root.join(p)).and_then(|m| m["version"].as_str().map(String::from));
-            if let Some(new) = version.and_then(|v| fixed_name(&fname(Path::new(p)), &v)) {
+            if let Some(new) = store_meta(&root.join(p)).and_then(|m| package_name(&fname(Path::new(p)), &m)) {
                 notes.push(Note {
                     path: p.clone(),
-                    why: format!("renamed to {new} to match the version inside"),
+                    why: format!("renamed to {new}, from the title and version inside"),
                 });
                 fixes.push((p.clone(), new));
             }
@@ -618,6 +637,39 @@ fn homes(db: &Connection, inbox: &str) -> HashMap<String, String> {
 /// Whether library path `path` is inside folder `dir`.
 pub fn in_dir(path: &str, dir: &str) -> bool {
     path.strip_prefix(dir).is_some_and(|r| r.starts_with('/'))
+}
+
+/// Re-check: give the packages in an asset folder the names package_name wants, in place, as one logged and
+/// undoable run (trigger "recheck"). Reads the folder and the package headers, not the index, so a package
+/// swapped by hand is named too. Loose packages are named when they're filed; nothing happens while a job runs.
+pub fn rename_packages(root: &Path, data: &Path, inbox: &str, asset: &Asset, by: &str) -> Result<()> {
+    if asset.kind != "folder" || JOB_RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(());
+    }
+    let Some(f) = classify(root, root.join(&asset.path).parent(), inbox)
+        .into_iter()
+        .find(|f| f.path == asset.path)
+    else {
+        return Ok(()); // the re-read that follows says what happened
+    };
+    let moves: Vec<Move> = f
+        .packages
+        .iter()
+        .filter_map(|p| {
+            let new = package_name(&fname(Path::new(&p.path)), &store_meta(&root.join(&p.path))?)?;
+            let dir = p.path.rsplit_once('/').map_or("", |x| x.0);
+            Some(Move {
+                src: p.path.clone(),
+                dst: if dir.is_empty() { new } else { format!("{dir}/{new}") },
+                kind: "file".into(),
+                ..Default::default()
+            })
+        })
+        .collect();
+    if !moves.is_empty() {
+        apply(root, data, &moves, &[], "recheck", by)?;
+    }
+    Ok(())
 }
 
 /// Delete one package of an asset for good: an older version someone no longer wants, asked for in the

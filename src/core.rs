@@ -1029,24 +1029,37 @@ pub fn rescan_asset(
         .ok()
         .and_then(|j| serde_json::from_str::<Asset>(&j).ok())
         .map_or(vec![], |a| a.packages.into_iter().map(|p| p.path).collect());
-    // read new and changed packages before taking the write lock: a big one takes minutes
-    let fresh: Vec<Indexed> = f
-        .packages
-        .iter()
-        .filter(|p| {
-            let known: Option<(u64, f64)> = db
-                .query_row("select size,mtime from packages where path=?", [&p.path], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })
-                .ok();
-            known != Some((p.size, p.mtime))
+    let sig = |path: &str| -> Option<(u64, f64)> {
+        db.query_row("select size,mtime from packages where path=?", [path], |r| {
+            Ok((r.get(0)?, r.get(1)?))
         })
-        .map(|p| index_one(root, p))
+        .ok()
+    };
+    // gone from the folder; one with the same size and time as a new name was renamed: it keeps its index
+    let mut gone: Vec<(String, Option<(u64, f64)>)> = old
+        .iter()
+        .filter(|p| !f.packages.iter().any(|n| &n.path == *p))
+        .map(|p| (p.clone(), sig(p)))
         .collect();
+    // read new and changed packages before taking the write lock: a big one takes minutes
+    let (mut fresh, mut renamed) = (Vec::new(), Vec::new());
+    for p in &f.packages {
+        if sig(&p.path) == Some((p.size, p.mtime)) {
+            continue;
+        }
+        match gone.iter().position(|(_, s)| *s == Some((p.size, p.mtime))) {
+            Some(i) => renamed.push((gone.remove(i).0, p.path.clone())),
+            None => fresh.push(index_one(root, p)),
+        }
+    }
     let t = db.unchecked_transaction()?;
-    for p in old.iter().filter(|p| !f.packages.iter().any(|n| &n.path == *p)) {
+    for (p, _) in &gone {
         drop_files(&t, p)?; // ponytail: a package moved elsewhere is re-read by the next full scan
         t.execute("delete from packages where path=?", [p])?;
+    }
+    for (from, to) in &renamed {
+        t.execute("update packages set path=? where path=?", params![to, from])?;
+        t.execute("update files set pkg=? where pkg=?", params![to, from])?;
     }
     for ix in &fresh {
         save_indexed(&t, ix)?;

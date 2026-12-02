@@ -18,6 +18,7 @@ wins over its environment variable.
 | `organize` | Sort the inbox (or everything with `--all`). Dry run unless `--apply` |
 | `undo` | Reverse an organize run (default: the last one not yet undone) |
 | `watch` | Sort the inbox every `--every` seconds and re-index after moves and at least daily, without the web UI |
+| `health` | Exit 0 if `serve` on this machine answers `GET /healthz` within 5 s (uses `CURATOR_HOST`/`CURATOR_PORT`; for a container health check) |
 
 `curator --help`, `curator <command> --help` and `curator --version` print the built-in help.
 
