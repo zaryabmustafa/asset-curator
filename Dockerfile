@@ -21,5 +21,7 @@ COPY --from=bin /src/target/release/curator /curator
 USER 99:100
 ENV CURATOR_ROOT=/assets CURATOR_DATA=/data CURATOR_HOST=0.0.0.0
 EXPOSE 8777
+# no curl in an empty image: the binary asks the running server itself (GET /healthz)
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 CMD ["/curator", "health"]
 ENTRYPOINT ["/curator"]
 CMD ["serve", "--watch"]

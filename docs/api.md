@@ -34,6 +34,7 @@ curl -b jar 'http://localhost:8777/api/files?q=explosion%20wav'
 
 | Method | Path | Minimum role |
 |---|---|---|
+| `GET` | [`/healthz`](#get-healthz) | none |
 | `POST` | [`/api/login`](#post-apilogin) | none |
 | `POST` | [`/api/logout`](#post-apilogout) | none |
 | `GET` | [`/api/me`](#get-apime) | none (401 when signed out) |
@@ -84,6 +85,11 @@ minutes are over; a success clears the count.
 ### `POST /api/logout`
 
 Ends the session in the cookie, if any, and clears the cookie. Returns `{"ok": true}`.
+
+### `GET /healthz`
+
+`200 ok` while the server answers and its index opens, `503` otherwise. No sign-in, and nothing about the
+library. `curator health` calls it; the Docker image's `HEALTHCHECK` runs that.
 
 ### `GET /api/me`
 
