@@ -1,6 +1,6 @@
 <script>
   import Icon from './Icon.svelte'
-  import { get, send, size, libUrl, storeId, fullPath, copy, isModel, modelSource } from './lib.js'
+  import { get, send, size, libUrl, storeId, fullPath, copy, isModel, modelSource, ago, day } from './lib.js'
   let { id, summary, close, filter = '', view3d, can, refresh } = $props()
 
   let data = $state(null)
@@ -13,25 +13,43 @@
   let lb // the full-screen image dialog
   const step = (d) => a.images.length > 1 && (cover = (cover + d + a.images.length) % a.images.length)
 
+  // re-reads the folder (a package swapped by hand) and the store page, then says what it found
   async function recheck() {
     const at = id // the inspector may switch assets while this runs
     checking = true
-    try {
-      const r = await send(`/api/asset/${at}/recheck`)
-      if (at === id && data) data.asset = r
-      refresh?.() // the Updates count may change
-    } catch (e) {
-      toast = { text: e.message }
-    } finally {
-      if (at === id) checking = false
-    }
+    let msg = ''
+    await send(`/api/asset/${at}/recheck`).catch((e) => (msg = e.message))
+    const d = await get('/api/asset/' + at).catch(() => null) // versions and contents may have changed
+    refresh?.() // the grid and the Updates count too
+    if (at !== id) return
+    checking = false
+    if (d) data = d
+    const l = d?.asset.latest
+    toast = { text: msg || (!l ? 'Checked. The store page lists no version.' : l.newer ? `The store has a newer version: ${l.name}` : 'Up to date with the Asset Store') }
+  }
+
+  // an older version (packages are newest first, so never the first one); for good, after asking
+  let deleting = $state(false)
+  async function remove(p) {
+    const file = p.path.split('/').pop()
+    if (!confirm(`Delete ${file} from the library? It's deleted for good: the Move log can't bring it back.`)) return
+    const at = id
+    deleting = true
+    let msg = `${file} was deleted.`
+    await send(`/api/asset/${at}/delete-package`, { path: p.path }).catch((e) => (msg = e.message))
+    const d = await get('/api/asset/' + at).catch(() => null)
+    refresh?.()
+    if (at !== id) return
+    deleting = false
+    if (d) data = d
+    toast = { text: msg }
   }
 
   $effect(() => {
     data = null
     err = ''
     cover = 0
-    checking = false
+    checking = deleting = false
     get('/api/asset/' + id).then((d) => (data = d)).catch((e) => (err = e.message))
   })
   $effect(() => (find = filter))
@@ -96,10 +114,18 @@
         {#if a.version}<dt>Version</dt><dd>{a.version}</dd>{/if}
         {#if a.latest || (sid && can?.edit)}
           <dt>On the store</dt>
-          <dd>{#if a.latest}{a.latest.name}{a.latest.date ? ' · ' + new Date(a.latest.date).toLocaleDateString() : ''}
-              {#if a.latest.newer}<span class="chip" style="color:var(--vio-ink);border-color:var(--vio)">newer</span>{:else}<span class="chip">up to date</span>{/if}
+          <dd class="store">
+            {#if a.latest}<span>{a.latest.name}</span>{#if a.latest.date}<span class="dim">· {day(a.latest.date)}</span>{/if}
+              {#if a.latest.newer}<span class="chip new">newer</span>{:else}<span class="chip">up to date</span>{/if}
             {:else}<span class="dim">Not checked yet</span>{/if}
-            {#if sid && can?.edit}<button class="lnk recheck" disabled={checking} onclick={recheck} title="Look this product up on the Asset Store now">{checking ? 'Checking…' : 'Re-check'}</button>{/if}</dd>
+            {#if a.latest?.checked || (sid && can?.edit)}
+              <span class="seen">
+                {#if a.latest?.checked}<span>Checked {ago(a.latest.checked)}</span>{/if}
+                {#if sid && can?.edit}<button class="lnk" class:spin={checking} disabled={checking} onclick={recheck}
+                    title="Read this asset's folder again and look it up on the Asset Store"><Icon name="refresh" size={13} />{checking ? 'Checking…' : 'Re-check'}</button>{/if}
+              </span>
+            {/if}
+          </dd>
         {/if}
         {#if store?.unity_version}<dt>Min Unity</dt><dd>{store.unity_version}</dd>{/if}
         {#if store?.pubdate}<dt>Published</dt><dd>{store.pubdate}</dd>{/if}
@@ -108,9 +134,10 @@
       </dl>
       {#if a.packages.length}
         <div class="sect"><h3>Versions on the share <span>{a.packages.length}</span></h3>
-          {#each a.packages as p}
+          {#each a.packages as p, i}
             <div class="row1"><b style="font-weight:500">{p.version || '—'}</b><span title={p.path}>{p.path.split('/').pop()}</span>
-              <span class="r">{p.error ? "can't read" : size(p.size)}</span></div>
+              <span class="r">{p.error ? "can't read" : size(p.size)}</span>
+              {#if i && can?.admin}<button class="lnk del" disabled={deleting} onclick={() => remove(p)} aria-label="Delete {p.path.split('/').pop()}">Delete</button>{/if}</div>
           {/each}
         </div>
       {/if}
@@ -149,5 +176,14 @@
   .nav { top: 50%; right: 10px; transform: translateY(-50%); height: 56px; }
   .nav.back { right: auto; left: 10px; transform: translateY(-50%) rotate(180deg); }
   .n { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); color: var(--bone-dim); font-size: 12px; }
+  .store { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+  .store .chip { margin-left: 2px; }
+  .new { color: var(--vio-ink); border-color: var(--vio); }
+  .seen { flex-basis: 100%; display: flex; align-items: center; gap: 12px; font: 12px var(--sans); color: var(--dim); }
+  .seen .lnk:disabled, .del:disabled { color: var(--dim); cursor: default; }
+  .del { flex: none; font: 500 12px var(--sans); color: var(--mag-ink); }
+  .spin :global(.ic) { animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin :global(.ic) { animation: none; } }
   @media (max-width: 600px) { .lb { padding: 52px 8px; } .nav { top: auto; bottom: 8px; transform: none; height: 36px; } .nav.back { transform: rotate(180deg); } }
 </style>

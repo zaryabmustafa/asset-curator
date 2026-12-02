@@ -34,7 +34,7 @@
 {/snippet}
 
 <div class="intro">
-  <div><h2>Move log</h2><p>Every move Curator makes is recorded here and can be undone. Files are only moved, never deleted.</p></div>
+  <div><h2>Move log</h2><p>Every move Curator makes is recorded here and can be undone. Filing only moves files; an older version an Admin deletes in the detail panel is gone for good.</p></div>
   {#if !plan && can.admin}<div class="act"><button class="btn" disabled={busy} onclick={() => act('/api/plan')}>Preview re-sort of whole library</button></div>{/if}
 </div>
 

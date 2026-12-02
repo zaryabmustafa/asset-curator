@@ -68,8 +68,11 @@ export function ago(ms) {
   if (s < 45) return 'just now'
   if (s < 5400) return `${Math.round(s / 60)} min ago`
   if (s < 129600) return `${Math.round(s / 3600)} h ago`
-  return new Date(ms).toLocaleDateString()
+  return day(ms)
 }
+
+/** "4 Nov 2026", like the store's publish dates. */
+export const day = (d) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 
 /** Files the 3D viewer can open, and where to load them from (a /lib url, or pulled out of their package). */
 export const isModel = (path) => ['fbx', 'obj', 'gltf', 'glb', 'dae'].includes(path.split('.').pop().toLowerCase())

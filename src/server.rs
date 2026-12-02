@@ -115,6 +115,7 @@ pub fn run(cfg: Config, host: &str, port: u16) -> Result<()> {
         .route("/api/settings", get(settings_get).post(settings_save))
         .route("/api/covers/preview", get(covers_preview))
         .route("/api/store/recheck-all", post(store_recheck_all))
+        .route("/api/asset/{id}/delete-package", post(asset_delete_package))
         .route("/api/users", get(users_list).post(users_save))
         .route("/api/users/{name}", axum::routing::delete(users_delete))
         .route_layer(middleware::from_fn_with_state(
@@ -513,10 +514,7 @@ pub fn under(root: &Path, rel: &str) -> Option<PathBuf> {
     real.starts_with(root.canonicalize().ok()?).then_some(full)
 }
 
-/// Strictly inside dir (not dir itself); same as inDir in ui/src/lib.js.
-fn in_dir(path: &str, dir: &str) -> bool {
-    path.strip_prefix(dir).is_some_and(|r| r.starts_with('/'))
-}
+use organize::in_dir; // strictly inside dir (not dir itself); same as inDir in ui/src/lib.js
 
 // ------------------------------------------------------------------ reads
 
@@ -1183,10 +1181,15 @@ async fn settings_save(State(a): S, Json(b): Json<SettingsB>) -> R {
     Ok(Json(json!({"ok": true})))
 }
 
-/// Look one asset's products up on the store again now (a few seconds), and return the updated asset.
+/// Re-read one asset from disk (a package swapped by hand), then look its products up on the store again now (a
+/// few seconds), and return the updated asset.
 async fn asset_recheck(State(a): S, P(id): P<String>) -> R {
     let v = blocking(move || {
         let db = db(&a)?;
+        let j: String = db.query_row("select json from assets where id=?", [&id], |r| r.get(0))?;
+        let asset: core::Asset = serde_json::from_str(&j)?;
+        under(&a.cfg.root, &asset.path).ok_or_else(|| anyhow::anyhow!("bad path"))?;
+        core::rescan_asset(&a.cfg.root, &a.cfg.data, &a.cfg.inbox, &asset.path)?;
         let j: String = db.query_row("select json from assets where id=?", [&id], |r| r.get(0))?;
         let asset: core::Asset = serde_json::from_str(&j)?;
         let ids: Vec<String> = asset
@@ -1203,6 +1206,29 @@ async fn asset_recheck(State(a): S, P(id): P<String>) -> R {
     })
     .await?;
     Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct DeletePkgB {
+    path: String,
+}
+
+/// Delete an older package of an asset from the library for good, then re-read the asset.
+async fn asset_delete_package(
+    State(a): S,
+    Extension(me): Extension<User>,
+    P(id): P<String>,
+    Json(b): Json<DeletePkgB>,
+) -> R {
+    blocking(move || {
+        let db = db(&a)?;
+        let j: String = db.query_row("select json from assets where id=?", [&id], |r| r.get(0))?;
+        let asset: core::Asset = serde_json::from_str(&j)?;
+        let full = under(&a.cfg.root, &b.path).ok_or_else(|| anyhow::anyhow!("bad path"))?;
+        organize::delete_package(&a.cfg.root, &a.cfg.data, &a.cfg.inbox, &asset, &b.path, &full, &me.name)
+    })
+    .await?;
+    Ok(Json(json!({"ok": true})))
 }
 
 /// Look every product up again, ignoring the weekly cache: marks them all stale, and the job's rescan re-reads

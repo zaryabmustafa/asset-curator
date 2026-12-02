@@ -93,8 +93,12 @@ category path. The category names come from that page.
   is kept and the lookup is retried next time.
 - **Offline:** with `--offline` only cached lookups are used. A product never looked up is treated like a
   non-store item.
-- **Same product, another version:** when the destination folder already exists, the new item is merged into
-  it, so all versions of a product live in one folder.
+- **Same product, another version:** an inbox item of a product the library already holds goes into the folder
+  that holds it (the one with its newest package), wherever that is, even when the store has moved the product
+  to another category since. The older versions stay beside it; delete them from the detail panel when you no
+  longer need them. Otherwise, when the destination folder already exists, the new item is merged into it, so
+  all versions of a product live in one folder. Several versions of one product in a folder count as one asset
+  even without an `Info` image.
 - **Different product, same name:** when the existing folder holds store packages of a different product only,
   the new folder is named `<title> - <publisher>` instead.
 
@@ -241,8 +245,9 @@ is replacing covers stops it before the next folder.
 
 ## What Curator changes on disk
 
-Curator never deletes a package or any file you put in the library, with one exception: the `Info` images
-replaced by store covers when you turn that on, described above. Precisely, it:
+Curator never deletes a package or any file you put in the library by itself. Two things delete, and only when
+someone asks: the `Info` images replaced by store covers when you turn that on (described above), and an older
+version an Admin deletes in the detail panel. Precisely, it:
 
 - **moves and renames** items when filing the inbox, filing from Needs review, applying a re-sort or undoing
   (all logged and undoable, except that undo itself is not undoable);
@@ -252,7 +257,10 @@ replaced by store covers when you turn that on, described above. Precisely, it:
   folder holding only OS junk (`Thumbs.db`, `desktop.ini`, `.DS_Store`) counts as empty: those files are deleted
   with it. Folders that were already empty before a run are left alone;
 - **writes covers** during scans and deletes the `Info` images they replace, only while **Store covers** is on in
-  Settings, as described in [Covers](#covers).
+  Settings, as described in [Covers](#covers);
+- **deletes one package** when an Admin presses **Delete** next to an older version under *Versions on the share*
+  in the detail panel and confirms. Only a package of that asset, never its last one, and not while a scan or job
+  runs. It is recorded in `moves.log` as `{"deleted": "<path>", "at": ..., "by": ...}`, but it can't be undone.
 
 Plain scans and the inbox preview never move anything.
 

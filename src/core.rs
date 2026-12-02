@@ -593,8 +593,21 @@ pub fn walk_files(d: &Path, root: &Path) -> Vec<Stat> {
     out
 }
 
+/// Package file names that differ only in their version ("fps v1.3.2", "fps v1.6.2 (04 nov 2026)"): versions
+/// of one product side by side, not a dump of several.
+fn one_product(names: &[String]) -> bool {
+    let mut bare = names.iter().filter(|n| PKG_EXT.contains(&ext(n).as_str())).map(|n| {
+        let stem = n.rsplit_once('.').map_or(n.as_str(), |s| s.0);
+        let v = version_from(stem);
+        let cut = stem.rfind(v.as_str()).filter(|_| !v.is_empty()).unwrap_or(stem.len());
+        stem[..cut].trim_end_matches([' ', '_', '-', 'v', '(']).to_string()
+    });
+    let first = bare.next().unwrap_or_default();
+    !first.is_empty() && bare.all(|b| b == first)
+}
+
 /// A folder is one asset if it has an Info image, Unity project files, or no subfolders (unless it is a flat
-/// dump of several packages without images, like Unsorted/). Otherwise it is a category: each loose package
+/// dump of several packages without images, like Unsorted/; versions of one product still count as one asset). Otherwise it is a category: each loose package
 /// file in it is an asset, and its subfolders are searched. The inbox and _Needs Review at the root are always
 /// containers (_Duplicates is skipped).
 pub fn classify(root: &Path, start: Option<&Path>, inbox: &str) -> Vec<Found> {
@@ -632,7 +645,7 @@ pub fn classify(root: &Path, start: Option<&Path>, inbox: &str) -> Vec<Found> {
             && (names.iter().any(|n| n.starts_with("info") && is(n, IMG_EXT))
                 || dirs.iter().any(|p| fname(p).eq_ignore_ascii_case("assets"))
                 || names.iter().any(|n| n.ends_with(".meta"))
-                || (dirs.is_empty() && !files.is_empty() && !(n_pkg >= 2 && !has_img)));
+                || (dirs.is_empty() && !files.is_empty() && !(n_pkg >= 2 && !has_img && !one_product(&names))));
         if !is_asset {
             for f in files.iter().filter(|f| is(&fname(f).to_lowercase(), PKG_EXT)) {
                 let Ok(m) = f.metadata() else { continue };
@@ -809,6 +822,11 @@ pub fn url_path(p: &str) -> String {
 
 static SCANNING: Mutex<()> = Mutex::new(());
 
+/// Whether a scan (or a one-asset re-read) is running right now.
+pub fn scanning() -> bool {
+    SCANNING.try_lock().is_err()
+}
+
 /// Clears the "scan running" flag however the scan ends (error or panic included).
 struct ScanDone<'a>(&'a Path);
 impl Drop for ScanDone<'_> {
@@ -904,26 +922,7 @@ pub fn scan(root: &Path, data: &Path, workers: usize, inbox: &str, by: &str) -> 
         drop(tx);
         for (i, ix) in rx.into_iter().enumerate() {
             let t = db.unchecked_transaction()?;
-            drop_files(&t, &ix.stat.path)?;
-            {
-                let mut ins = t.prepare_cached("insert into files(pkg,path,size,preview) values(?,?,?,?)")?;
-                let mut fts = t.prepare_cached("insert into files_fts(rowid,path) values(?,?)")?;
-                for f in &ix.files {
-                    ins.execute(params![ix.stat.path, f.path, f.size, f.preview])?;
-                    fts.execute(params![t.last_insert_rowid(), f.path])?;
-                }
-            }
-            t.execute(
-                "insert or replace into packages values(?,?,?,?,?,?)",
-                params![
-                    ix.stat.path,
-                    ix.stat.size,
-                    ix.stat.mtime,
-                    ix.meta.as_ref().map(Value::to_string),
-                    ix.error,
-                    ix.files.len()
-                ],
-            )?;
+            save_indexed(&t, &ix)?;
             set_state(&t, "scan_done", i + 1)?;
             t.commit()?;
             println!(
@@ -941,6 +940,77 @@ pub fn scan(root: &Path, data: &Path, workers: usize, inbox: &str, by: &str) -> 
     crate::organize::fetch_covers(root, &db, &mut found)?;
     rebuild_assets(&db, &found)?;
     set_state(&db, "last_scan", now_ms())?;
+    Ok(())
+}
+
+/// A package's contents and header, replacing what the index had for it.
+fn save_indexed(t: &Connection, ix: &Indexed) -> Result<()> {
+    drop_files(t, &ix.stat.path)?;
+    let mut ins = t.prepare_cached("insert into files(pkg,path,size,preview) values(?,?,?,?)")?;
+    let mut fts = t.prepare_cached("insert into files_fts(rowid,path) values(?,?)")?;
+    for f in &ix.files {
+        ins.execute(params![ix.stat.path, f.path, f.size, f.preview])?;
+        fts.execute(params![t.last_insert_rowid(), f.path])?;
+    }
+    t.execute(
+        "insert or replace into packages values(?,?,?,?,?,?)",
+        params![
+            ix.stat.path,
+            ix.stat.size,
+            ix.stat.mtime,
+            ix.meta.as_ref().map(Value::to_string),
+            ix.error,
+            ix.files.len()
+        ],
+    )?;
+    Ok(())
+}
+
+/// Re-read one asset now, so a package swapped by hand outside the inbox shows without waiting for the daily
+/// scan: index its new and changed packages, forget the ones that are gone, and rewrite its row. The rest of the
+/// index is left alone. Fails while a scan runs (that scan would overwrite the row from its earlier walk).
+pub fn rescan_asset(root: &Path, data: &Path, inbox: &str, path: &str) -> Result<()> {
+    let Ok(_one) = SCANNING.try_lock() else {
+        anyhow::bail!("a scan is running; try again when it finishes")
+    };
+    let db = connect(data)?;
+    // classify never counts its starting folder as an asset, so start one level up
+    let parent = root
+        .join(path)
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or(root.to_path_buf());
+    let Some(f) = classify(root, Some(&parent), inbox)
+        .into_iter()
+        .find(|f| f.path == path)
+    else {
+        anyhow::bail!("{path} is no longer in the library; run a scan")
+    };
+    let old: Asset =
+        serde_json::from_str(&db.query_row("select json from assets where id=?", [&f.id], |r| r.get::<_, String>(0))?)?;
+    let t = db.unchecked_transaction()?;
+    for p in old
+        .packages
+        .iter()
+        .filter(|p| !f.packages.iter().any(|n| n.path == p.path))
+    {
+        drop_files(&t, &p.path)?; // ponytail: a package moved elsewhere is re-read by the next full scan
+        t.execute("delete from packages where path=?", [&p.path])?;
+    }
+    for p in &f.packages {
+        let known: Option<(u64, f64)> = t
+            .query_row("select size,mtime from packages where path=?", [&p.path], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .ok();
+        if known != Some((p.size, p.mtime)) {
+            save_indexed(&t, &index_one(root, p))?;
+        }
+    }
+    t.execute("delete from assets where id=?", [&f.id])?;
+    t.execute("delete from loose where asset=?", [&f.id])?;
+    put_asset(&t, &f)?;
+    t.commit()?;
     Ok(())
 }
 
@@ -977,85 +1047,87 @@ pub fn image_urls(f: &Found) -> (Vec<String>, Option<String>) {
 
 /// Assets are cheap to rebuild from the walk + package table, so every scan rewrites them.
 fn rebuild_assets(db: &Connection, found: &[Found]) -> Result<()> {
-    let meta: HashMap<String, (Option<Value>, Option<String>, usize)> = db
-        .prepare("select path,meta,error,nfiles from packages")?
-        .query_map([], |r| {
-            let m: Option<String> = r.get(1)?;
-            Ok((
-                r.get(0)?,
-                (m.and_then(|m| serde_json::from_str(&m).ok()), r.get(2)?, r.get(3)?),
-            ))
-        })?
-        .collect::<Result<_, _>>()?;
     let t = db.unchecked_transaction()?;
     t.execute_batch("delete from assets; delete from loose;")?;
     for f in found {
-        let mut packages: Vec<Package> = f
-            .packages
-            .iter()
-            .map(|s| {
-                let (store, error, nfiles) = meta.get(&s.path).cloned().unwrap_or((None, None, 0));
-                let version = store
-                    .as_ref()
-                    .and_then(|m| m["version"].as_str().map(String::from))
-                    .unwrap_or_else(|| version_from(&fname(Path::new(&s.path))));
-                Package {
-                    path: s.path.clone(),
-                    size: s.size,
-                    mtime: s.mtime,
-                    store,
-                    error,
-                    nfiles,
-                    version,
-                }
-            })
-            .collect();
-        packages.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
-        let (images, thumb) = image_urls(f);
-        let thumb = match thumb {
-            Some(t) => Some(t),
-            None => packages.iter().find_map(|p| {
-                t.query_row(
-                    "select id from files where pkg=? and preview is not null order by (path like '%.prefab') desc limit 1",
-                    [&p.path],
-                    |r| r.get::<_, i64>(0),
-                )
-                .ok()
-                .map(|id| format!("/prev/{id}"))
-            }),
-        };
-        let latest = latest_for(&t, &packages);
-        let a = Asset {
-            id: f.id.clone(),
-            kind: f.kind.into(),
-            name: f.name.clone(),
-            path: f.path.clone(),
-            category: f.category.clone(),
-            images,
-            size: packages.iter().map(|p| p.size).sum::<u64>() + f.loose.iter().map(|l| l.size).sum::<u64>(),
-            mtime: packages
-                .iter()
-                .map(|p| p.mtime)
-                .chain(f.loose.iter().map(|l| l.mtime))
-                .fold(0.0, f64::max),
-            version: packages
-                .first()
-                .map(|p| p.version.clone())
-                .unwrap_or_else(|| version_from(&f.name)),
-            thumb,
-            latest,
-            packages,
-        };
-        t.execute(
-            "insert into assets values(?,?)",
-            params![a.id, serde_json::to_string(&a)?],
-        )?;
-        let mut ins = t.prepare_cached("insert into loose values(?,?,?)")?;
-        for l in &f.loose {
-            ins.execute(params![a.id, l.path, l.size])?;
-        }
+        put_asset(&t, f)?;
     }
     t.commit()?;
+    Ok(())
+}
+
+/// Write one asset's row (and its loose files) from the walk and the package table.
+fn put_asset(t: &Connection, f: &Found) -> Result<()> {
+    let mut meta = t.prepare_cached("select meta,error,nfiles from packages where path=?")?;
+    let mut packages: Vec<Package> = f
+        .packages
+        .iter()
+        .map(|s| {
+            let (store, error, nfiles): (Option<Value>, Option<String>, usize) = meta
+                .query_row([&s.path], |r| {
+                    let m: Option<String> = r.get(0)?;
+                    Ok((m.and_then(|m| serde_json::from_str(&m).ok()), r.get(1)?, r.get(2)?))
+                })
+                .unwrap_or((None, None, 0));
+            let version = store
+                .as_ref()
+                .and_then(|m| m["version"].as_str().map(String::from))
+                .unwrap_or_else(|| version_from(&fname(Path::new(&s.path))));
+            Package {
+                path: s.path.clone(),
+                size: s.size,
+                mtime: s.mtime,
+                store,
+                error,
+                nfiles,
+                version,
+            }
+        })
+        .collect();
+    newest_first(&mut packages);
+    let (images, thumb) = image_urls(f);
+    let thumb = match thumb {
+        Some(t) => Some(t),
+        None => packages.iter().find_map(|p| {
+            t.query_row(
+                "select id from files where pkg=? and preview is not null order by (path like '%.prefab') desc limit 1",
+                [&p.path],
+                |r| r.get::<_, i64>(0),
+            )
+            .ok()
+            .map(|id| format!("/prev/{id}"))
+        }),
+    };
+    let latest = latest_for(t, &packages);
+    let a = Asset {
+        id: f.id.clone(),
+        kind: f.kind.into(),
+        name: f.name.clone(),
+        path: f.path.clone(),
+        category: f.category.clone(),
+        images,
+        size: packages.iter().map(|p| p.size).sum::<u64>() + f.loose.iter().map(|l| l.size).sum::<u64>(),
+        mtime: packages
+            .iter()
+            .map(|p| p.mtime)
+            .chain(f.loose.iter().map(|l| l.mtime))
+            .fold(0.0, f64::max),
+        version: packages
+            .first()
+            .map(|p| p.version.clone())
+            .unwrap_or_else(|| version_from(&f.name)),
+        thumb,
+        latest,
+        packages,
+    };
+    t.execute(
+        "insert into assets values(?,?)",
+        params![a.id, serde_json::to_string(&a)?],
+    )?;
+    let mut ins = t.prepare_cached("insert into loose values(?,?,?)")?;
+    for l in &f.loose {
+        ins.execute(params![a.id, l.path, l.size])?;
+    }
     Ok(())
 }
 
@@ -1065,15 +1137,16 @@ fn latest_for(db: &Connection, packages: &[Package]) -> Option<Value> {
     let (id, meta) = packages
         .iter()
         .find_map(|p| Some((crate::organize::store_id(p.store.as_ref()?)?, p.store.as_ref()?)))?;
-    let latest: String = db
+    let (latest, checked): (String, f64) = db
         .query_row(
-            "select latest from store_cats where id=? and latest is not null",
+            "select latest,checked from store_cats where id=? and latest is not null",
             [&id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .ok()?;
     let mut latest: Value = serde_json::from_str(&latest).ok()?;
     latest["name"].as_str()?; // "{}": the store page had no version (removed product or layout change)
+    latest["checked"] = json!(checked as u64); // ms; when Curator last read the store page
     let num = |v: &Value| v.as_str().and_then(|s| s.parse::<u64>().ok()).or(v.as_u64());
     let ours = packages
         .iter()
@@ -1092,13 +1165,25 @@ fn latest_for(db: &Connection, packages: &[Package]) -> Option<Value> {
 
 /// "1.2.10" < "1.10": compares the numbers in each version name in order.
 pub fn version_lt(a: &str, b: &str) -> bool {
-    let nums = |s: &str| {
-        s.split(|c: char| !c.is_ascii_digit())
-            .filter(|x| !x.is_empty())
-            .map(|x| x.parse::<u64>().unwrap_or(0))
-            .collect::<Vec<_>>()
+    !a.is_empty() && !b.is_empty() && version_nums(a) < version_nums(b)
+}
+
+fn version_nums(s: &str) -> Vec<u64> {
+    s.split(|c: char| !c.is_ascii_digit())
+        .filter(|x| !x.is_empty())
+        .map(|x| x.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+/// Newest version first: by the store's version id, then the version name, then the file's time (a copy of an
+/// old version downloaded later is still the old version).
+fn newest_first(packages: &mut [Package]) {
+    let key = |p: &Package| {
+        let id = p.store.as_ref().map(|m| &m["version_id"]);
+        let id = id.and_then(|v| v.as_str().and_then(|s| s.parse::<u64>().ok()).or(v.as_u64()));
+        (id.unwrap_or(0), version_nums(&p.version))
     };
-    !a.is_empty() && !b.is_empty() && nums(a) < nums(b)
+    packages.sort_by(|a, b| key(b).cmp(&key(a)).then(b.mtime.total_cmp(&a.mtime)));
 }
 
 /// Re-derive every asset's "latest store version" from the store cache (after a store re-check; no disk walk).

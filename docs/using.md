@@ -78,7 +78,9 @@ Click a tile to open it; press `Escape` or the close button to close it.
 - **Details**: category, store category, version, the newest version on the store with *newer* or *up to date*,
   minimum Unity version, publish date, size and location.
 - **Versions on the share**: every package in the asset, with the version from its header (or its file name),
-  file name and size, or *can't read* if the package is damaged.
+  file name and size, or *can't read* if the package is damaged. Newest first; Admins can **Delete** the older
+  ones after a confirmation. That deletes the file for good (see
+  [What Curator changes on disk](organizing.md#what-curator-changes-on-disk)).
 - **Contents**: the files inside the packages and loose files, with thumbnails. A filter box appears for more
   than 8 files. The panel shows 300 at a time and lists up to 5,000 per package. Loose audio files play inline;
   models have a **View** button.
@@ -94,7 +96,8 @@ that with your packages by the store's version ID, which only grows. When a pack
 version names number by number (`1.2.10` is older than `1.10`). Updates are not checked in
 [offline mode](configuration.md#offline-mode), and nothing shows until the first store check after indexing.
 
-To check one asset now, open it and press **Re-check** next to *On the store* (Editors and Admins). Admins can
+To check one asset now, open it and press **Re-check** under *On the store* (Editors and Admins). It also reads the
+asset's folder again, so a package you replaced by hand shows right away instead of after the daily scan. Admins can
 retry failed lookups (every scan does) or re-check every product under **Settings › Asset Store**.
 
 ## Duplicates

@@ -63,7 +63,7 @@
 
   let lastKey = ''
   let bumped = 0
-  async function refresh() {
+  async function refresh(force = false) {
     if (!me) return
     try {
       summary = await get('/api/summary')
@@ -73,7 +73,7 @@
       // asset list stays as it is (the scan rewrites it at the end), so views that follow the reading (inbox plan,
       // Needs review) reload every 30 s instead of the whole library every few packages.
       const key = `${summary.scan.last}|${summary.job}|${summary.counts.assets}`
-      if (key !== lastKey) {
+      if (force === true || key !== lastKey) { // true: one asset was re-read (Re-check), not a scan
         if (lastKey) version++
         lastKey = key
         bumped = Date.now()
@@ -272,7 +272,7 @@
   </main>
 
   {#if selected}
-    <Inspector id={selected} {summary} {can} {refresh} close={() => select()} filter={scope === 'files' ? q : ''} view3d={(m) => (model = m)} />
+    <Inspector id={selected} {summary} {can} refresh={() => refresh(true)} close={() => select()} filter={scope === 'files' ? q : ''} view3d={(m) => (model = m)} />
   {/if}
 </div>
 
