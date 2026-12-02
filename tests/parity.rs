@@ -900,7 +900,7 @@ fn rescan_one_asset_after_a_package_is_swapped_by_hand() {
 
     fs::remove_file(root.join("Systems/FPS/FPS v1.3.2.unitypackage")).unwrap();
     pkg("FPS", "1.6.2");
-    let rescan = |p: &str| when_no_scan(|| core::rescan_asset(&root, &data, "_Unsorted", p));
+    let rescan = |p: &str| when_no_scan(|| core::rescan_asset(&root, &data, "_Unsorted", p, || Ok(())));
     rescan("Systems/FPS").unwrap();
 
     let a = asset("FPS");
@@ -916,7 +916,7 @@ fn rescan_one_asset_after_a_package_is_swapped_by_hand() {
     assert!(rescan("Systems/Gone")
         .unwrap_err()
         .to_string()
-        .contains("no longer in the library"));
+        .contains("moved or now belongs to another asset"));
 }
 
 #[test]
@@ -930,6 +930,18 @@ fn a_new_version_joins_the_folder_that_holds_the_product() {
         &root.join("Systems/FPS Engine/FPS Engine v1.3.2.unitypackage"),
         meta("1", "1.3.2"),
     );
+    // an even older version elsewhere, copied in later (newer file time): the newest version picks the folder
+    fake_unitypackage(
+        &root.join("Old Stuff/FPS Engine/FPS Engine v1.0.unitypackage"),
+        meta("0", "1.0"),
+    );
+    let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    fs::File::options()
+        .write(true)
+        .open(root.join("Systems/FPS Engine/FPS Engine v1.3.2.unitypackage"))
+        .unwrap()
+        .set_modified(two_hours_ago)
+        .unwrap();
     let db = core::open_db(&data).unwrap();
     db.execute(
         "insert into store_cats(id,cat,image,checked,latest) values('77','[\"Templates\",\"Systems\"]',null,1e15,'{}')",
@@ -952,11 +964,13 @@ fn a_new_version_joins_the_folder_that_holds_the_product() {
     assert_eq!(
         tree(&root),
         [
+            "Old Stuff/FPS Engine/FPS Engine v1.0.unitypackage",
             "Systems/FPS Engine/FPS Engine v1.3.2.unitypackage",
             "Systems/FPS Engine/FPS Engine v1.6.2.unitypackage"
         ],
-        "beside the old version, renamed to its version"
+        "beside the newest version it had, renamed to its version"
     );
+    fs::remove_dir_all(root.join("Old Stuff")).unwrap();
 
     // two versions without an image are still one asset, not a dump of two
     core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();

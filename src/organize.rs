@@ -1,6 +1,7 @@
 //! Sorting the library into Asset Store categories: store lookups, plan, apply, undo, watch.
-//! Packages and files are never deleted: exact duplicates go to _Duplicates/, every rename is logged in moves.log.
-//! The one exception is cover art: a store cover replaces the older Info images in an asset's folder.
+//! Packages and files are never deleted by Curator itself: exact duplicates go to _Duplicates/, every rename is
+//! logged in moves.log. The exceptions: a store cover replaces the older Info images in an asset's folder (when
+//! turned on), and delete_package removes an older version an Admin asked to delete.
 use crate::core::*;
 use anyhow::Result;
 use rusqlite::{params, Connection};
@@ -593,18 +594,20 @@ pub fn plan(
     (moves, notes)
 }
 
-/// Where each store product already lives: the asset folder with its newest package, outside the inbox, Needs
-/// review and _Duplicates. From the index, so a folder the scan hasn't seen yet doesn't count.
+/// Where each store product already lives: the asset folder with its newest version (same order as an asset's
+/// packages), outside the inbox, Needs review and _Duplicates. From the index, so a folder the scan hasn't seen
+/// yet doesn't count.
 fn homes(db: &Connection, inbox: &str) -> HashMap<String, String> {
-    let mut best: HashMap<String, (f64, String)> = HashMap::new();
-    for a in load_assets(db).unwrap_or_default() {
+    let mut best: HashMap<String, (&Package, String)> = HashMap::new();
+    let assets = load_assets(db).unwrap_or_default();
+    for a in &assets {
         if a.kind != "folder" || [inbox, REVIEW, "_Duplicates"].iter().any(|t| in_dir(&a.path, t)) {
             continue;
         }
         for p in &a.packages {
             if let Some(id) = p.store.as_ref().and_then(store_id) {
-                if best.get(&id).is_none_or(|(m, _)| p.mtime > *m) {
-                    best.insert(id, (p.mtime, a.path.clone()));
+                if best.get(&id).is_none_or(|(b, _)| newer(p, b)) {
+                    best.insert(id, (p, a.path.clone()));
                 }
             }
         }
@@ -635,16 +638,19 @@ pub fn delete_package(
     if asset.packages.len() < 2 {
         anyhow::bail!("this is the asset's only package");
     }
-    if scanning() || JOB_RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
-        anyhow::bail!("a scan or another job is running; try again when it finishes");
+    if JOB_RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
+        anyhow::bail!("another job is running; try again when it finishes");
     }
-    fs::remove_file(full)?;
-    let mut f = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(data.join("moves.log"))?;
-    writeln!(f, "{}", json!({"deleted": path, "at": now_ms(), "by": by}))?;
-    rescan_asset(root, data, inbox, &asset.path)
+    // under the scan lock: refused while a scan runs, and none starts before the index has caught up
+    rescan_asset(root, data, inbox, &asset.path, || {
+        fs::remove_file(full)?;
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(data.join("moves.log"))?;
+        writeln!(f, "{}", json!({"deleted": path, "at": now_ms(), "by": by}))?;
+        Ok(())
+    })
 }
 
 /// `p`, or the first free "name (2)", "name (3)", ... beside it. Files keep their extension ("a (2).png"); folders

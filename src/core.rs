@@ -822,11 +822,6 @@ pub fn url_path(p: &str) -> String {
 
 static SCANNING: Mutex<()> = Mutex::new(());
 
-/// Whether a scan (or a one-asset re-read) is running right now.
-pub fn scanning() -> bool {
-    SCANNING.try_lock().is_err()
-}
-
 /// Clears the "scan running" flag however the scan ends (error or panic included).
 struct ScanDone<'a>(&'a Path);
 impl Drop for ScanDone<'_> {
@@ -969,10 +964,18 @@ fn save_indexed(t: &Connection, ix: &Indexed) -> Result<()> {
 /// Re-read one asset now, so a package swapped by hand outside the inbox shows without waiting for the daily
 /// scan: index its new and changed packages, forget the ones that are gone, and rewrite its row. The rest of the
 /// index is left alone. Fails while a scan runs (that scan would overwrite the row from its earlier walk).
-pub fn rescan_asset(root: &Path, data: &Path, inbox: &str, path: &str) -> Result<()> {
+/// `first` runs under the same lock before the folder is read, so no scan starts in between (a deletion).
+pub fn rescan_asset(
+    root: &Path,
+    data: &Path,
+    inbox: &str,
+    path: &str,
+    first: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     let Ok(_one) = SCANNING.try_lock() else {
         anyhow::bail!("a scan is running; try again when it finishes")
     };
+    first()?;
     let db = connect(data)?;
     // classify never counts its starting folder as an asset, so start one level up
     let parent = root
@@ -984,28 +987,35 @@ pub fn rescan_asset(root: &Path, data: &Path, inbox: &str, path: &str) -> Result
         .into_iter()
         .find(|f| f.path == path)
     else {
-        anyhow::bail!("{path} is no longer in the library; run a scan")
+        // gone, or now part of another asset (a second version beside a loose package makes its folder one)
+        anyhow::bail!("{path} moved or now belongs to another asset; the next scan sorts that out")
     };
-    let old: Asset =
-        serde_json::from_str(&db.query_row("select json from assets where id=?", [&f.id], |r| r.get::<_, String>(0))?)?;
-    let t = db.unchecked_transaction()?;
-    for p in old
+    let old: Vec<String> = db
+        .query_row("select json from assets where id=?", [&f.id], |r| r.get::<_, String>(0))
+        .ok()
+        .and_then(|j| serde_json::from_str::<Asset>(&j).ok())
+        .map_or(vec![], |a| a.packages.into_iter().map(|p| p.path).collect());
+    // read new and changed packages before taking the write lock: a big one takes minutes
+    let fresh: Vec<Indexed> = f
         .packages
         .iter()
-        .filter(|p| !f.packages.iter().any(|n| n.path == p.path))
-    {
-        drop_files(&t, &p.path)?; // ponytail: a package moved elsewhere is re-read by the next full scan
-        t.execute("delete from packages where path=?", [&p.path])?;
+        .filter(|p| {
+            let known: Option<(u64, f64)> = db
+                .query_row("select size,mtime from packages where path=?", [&p.path], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .ok();
+            known != Some((p.size, p.mtime))
+        })
+        .map(|p| index_one(root, p))
+        .collect();
+    let t = db.unchecked_transaction()?;
+    for p in old.iter().filter(|p| !f.packages.iter().any(|n| &n.path == *p)) {
+        drop_files(&t, p)?; // ponytail: a package moved elsewhere is re-read by the next full scan
+        t.execute("delete from packages where path=?", [p])?;
     }
-    for p in &f.packages {
-        let known: Option<(u64, f64)> = t
-            .query_row("select size,mtime from packages where path=?", [&p.path], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
-            .ok();
-        if known != Some((p.size, p.mtime)) {
-            save_indexed(&t, &index_one(root, p))?;
-        }
+    for ix in &fresh {
+        save_indexed(&t, ix)?;
     }
     t.execute("delete from assets where id=?", [&f.id])?;
     t.execute("delete from loose where asset=?", [&f.id])?;
@@ -1178,12 +1188,21 @@ fn version_nums(s: &str) -> Vec<u64> {
 /// Newest version first: by the store's version id, then the version name, then the file's time (a copy of an
 /// old version downloaded later is still the old version).
 fn newest_first(packages: &mut [Package]) {
+    packages.sort_by(|a, b| version_order(b, a));
+}
+
+fn version_order(a: &Package, b: &Package) -> std::cmp::Ordering {
     let key = |p: &Package| {
         let id = p.store.as_ref().map(|m| &m["version_id"]);
         let id = id.and_then(|v| v.as_str().and_then(|s| s.parse::<u64>().ok()).or(v.as_u64()));
         (id.unwrap_or(0), version_nums(&p.version))
     };
-    packages.sort_by(|a, b| key(b).cmp(&key(a)).then(b.mtime.total_cmp(&a.mtime)));
+    key(a).cmp(&key(b)).then(a.mtime.total_cmp(&b.mtime))
+}
+
+/// Whether package `a` is a newer version than `b`, in the order newest_first uses.
+pub fn newer(a: &Package, b: &Package) -> bool {
+    version_order(a, b).is_gt()
 }
 
 /// Re-derive every asset's "latest store version" from the store cache (after a store re-check; no disk walk).

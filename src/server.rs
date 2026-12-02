@@ -1189,7 +1189,7 @@ async fn asset_recheck(State(a): S, P(id): P<String>) -> R {
         let j: String = db.query_row("select json from assets where id=?", [&id], |r| r.get(0))?;
         let asset: core::Asset = serde_json::from_str(&j)?;
         under(&a.cfg.root, &asset.path).ok_or_else(|| anyhow::anyhow!("bad path"))?;
-        core::rescan_asset(&a.cfg.root, &a.cfg.data, &a.cfg.inbox, &asset.path)?;
+        core::rescan_asset(&a.cfg.root, &a.cfg.data, &a.cfg.inbox, &asset.path, || Ok(()))?;
         let j: String = db.query_row("select json from assets where id=?", [&id], |r| r.get(0))?;
         let asset: core::Asset = serde_json::from_str(&j)?;
         let ids: Vec<String> = asset
