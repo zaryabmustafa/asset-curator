@@ -212,7 +212,7 @@ filing the inbox looks up the rest, so an item the store hasn't answered for yet
 ```json
 {
   "moves": [{"src": "_Unsorted/Emerald AI v3.1.unitypackage", "dst": "Tools/Behavior AI/Emerald AI 3.0",
-             "kind": "package", "ids": ["..."], "publisher": "...", "rename": "Emerald AI v3.2.1.unitypackage"}],
+             "kind": "package", "ids": ["..."], "publisher": "...", "rename": "Emerald AI 3.0 v3.2.1.unitypackage"}],
   "notes": [{"path": "_Unsorted/weird-thing.rar", "why": "not on the Asset Store, can't tell what it is"}]
 }
 ```
@@ -351,8 +351,10 @@ Rescans the library. Job: `Scanning library`. `GET /api/summary` shows who start
 
 ### `POST /api/asset/{id}/recheck`
 
-Reads the asset's folder again first (new, changed and removed packages, as a scan would), so a package swapped by
-hand shows without waiting for the daily scan. Then looks its products up on the Asset Store now, ignoring the
+In an asset folder, first renames store packages to `<title> v<version>.unitypackage` (a logged, undoable run with
+trigger `recheck`; see [Package file names](organizing.md#package-file-names)). Then reads the asset's folder
+again (new, changed, renamed and removed packages), so a package swapped by hand shows without waiting for the
+daily scan. Then looks its products up on the Asset Store now, ignoring the
 weekly cache, and returns the updated asset (with its new `latest`). Takes a few seconds. Fails while a scan is
 running, when the store doesn't answer (the cached answer stays), with `--offline` (after re-reading the folder), or
 for assets not from the store.

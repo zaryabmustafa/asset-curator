@@ -1183,13 +1183,16 @@ async fn settings_save(State(a): S, Json(b): Json<SettingsB>) -> R {
 
 /// Re-read one asset from disk (a package swapped by hand), then look its products up on the store again now (a
 /// few seconds), and return the updated asset.
-async fn asset_recheck(State(a): S, P(id): P<String>) -> R {
+async fn asset_recheck(State(a): S, Extension(me): Extension<User>, P(id): P<String>) -> R {
     let v = blocking(move || {
         let db = db(&a)?;
         let j: String = db.query_row("select json from assets where id=?", [&id], |r| r.get(0))?;
         let asset: core::Asset = serde_json::from_str(&j)?;
         under(&a.cfg.root, &asset.path).ok_or_else(|| anyhow::anyhow!("bad path"))?;
-        core::rescan_asset(&a.cfg.root, &a.cfg.data, &a.cfg.inbox, &asset.path, || Ok(()))?;
+        let (root, data, inbox) = (&a.cfg.root, &a.cfg.data, &a.cfg.inbox);
+        core::rescan_asset(root, data, inbox, &asset.path, || {
+            organize::rename_packages(root, data, inbox, &asset, &me.name)
+        })?;
         let j: String = db.query_row("select json from assets where id=?", [&id], |r| r.get(0))?;
         let asset: core::Asset = serde_json::from_str(&j)?;
         let ids: Vec<String> = asset
