@@ -315,6 +315,21 @@ pub fn extract(pkg: &Path, inner: &str) -> Result<Option<Vec<u8>>> {
             let Ok(f) = z.by_name(inner) else { return Ok(None) };
             Ok(Some(read_capped(f, ENTRY_MAX)?))
         }
+        "7z" => {
+            // streamed to the entry, not read_file: that holds a whole entry in memory, whatever size it claims.
+            // ponytail: a solid archive decodes everything before the file; fine for one model at a time
+            use sevenz_rust2::{ArchiveReader, EntryDecision, Password};
+            let mut z = ArchiveReader::open(pkg, Password::empty())?;
+            let mut found = None;
+            z.for_each_entries_with_decision(|e, r| {
+                if e.name() != inner {
+                    return Ok(EntryDecision::Continue);
+                }
+                found = Some(read_capped(r, ENTRY_MAX)); // its error is ours: returned below
+                Ok(EntryDecision::Stop)
+            })?;
+            found.transpose()
+        }
         _ => Ok(None),
     }
 }
@@ -521,7 +536,7 @@ pub fn package_materials(pkg: &Path, model: &str) -> Result<Value> {
     Ok(json!({"materials": out, "fallback": fallback}))
 }
 
-/// File list of any package; .rar/.7z have no reader and list as empty.
+/// File list of any package; .rar has no reader and lists as empty.
 pub fn package_files(path: &Path, previews: bool) -> Result<Vec<Inner>> {
     match ext(&path.to_string_lossy()).as_str() {
         "unitypackage" => unitypackage_files(path, previews),
@@ -540,6 +555,20 @@ pub fn package_files(path: &Path, previews: bool) -> Result<Vec<Inner>> {
             }
             Ok(out)
         }
+        // the headers list every file; nothing is decompressed (an encrypted list fails: "can't read")
+        "7z" => Ok(
+            sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty())?
+                .archive()
+                .files
+                .iter()
+                .filter(|f| !f.is_directory())
+                .map(|f| Inner {
+                    path: f.name().replace('\\', "/"),
+                    size: f.size(),
+                    preview: None,
+                })
+                .collect(),
+        ),
         _ => Ok(vec![]),
     }
 }
@@ -758,6 +787,11 @@ pub fn open_db(data: &Path) -> Result<Connection> {
 
     // packages indexed before plain-tar .unitypackages were readable: read again on the next scan
     db.execute("update packages set mtime=-1 where error='invalid gzip header'", [])?;
+    // .7z indexed before it was readable listed no files: read again on the next scan
+    db.execute(
+        "update packages set mtime=-1 where lower(path) like '%.7z' and nfiles=0 and error is null and mtime>=0",
+        [],
+    )?;
     Ok(db)
 }
 

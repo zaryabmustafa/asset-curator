@@ -224,11 +224,11 @@ filing the inbox looks up the rest, so an item the store hasn't answered for yet
 Items in `_Needs Review`.
 
 ```json
-[{"asset": { "...": "asset" }, "why": "Can't look inside .rar/.7z files",
+[{"asset": { "...": "asset" }, "why": "Can't look inside .rar files",
   "from": "_Unsorted/weird-thing.rar", "suggest": null}]
 ```
 
-`why` is one of `Can't look inside .rar/.7z files`, `Not on the Asset Store`, `On the Asset Store as <category>`
+`why` is one of `Can't look inside .rar files`, `Not on the Asset Store`, `On the Asset Store as <category>`
 (the store has answered since; for example `On the Asset Store as Tools / Behavior AI`),
 `Asset Store not reached yet; Curator retries on the next scan`, `No longer on the Asset Store` or
 `Its store page has no category`.

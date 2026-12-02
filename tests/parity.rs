@@ -1020,6 +1020,54 @@ fn a_new_version_joins_the_folder_that_holds_the_product() {
 }
 
 #[test]
+fn seven_zip_archives_are_read() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    let pkg = root.join("3D/Ships/Ships.7z");
+    fs::create_dir_all(pkg.parent().unwrap()).unwrap();
+    let mut w = sevenz_rust2::ArchiveWriter::new(fs::File::create(&pkg).unwrap()).unwrap();
+    for (name, data) in [("Ships/Hull.fbx", &b"model bytes"[..]), ("Ships/Readme.txt", b"hi")] {
+        w.push_archive_entry(sevenz_rust2::ArchiveEntry::new_file(name), Some(data))
+            .unwrap();
+    }
+    w.push_archive_entry::<&[u8]>(sevenz_rust2::ArchiveEntry::new_directory("Ships"), None)
+        .unwrap();
+    w.finish().unwrap();
+
+    let mut files: Vec<(String, u64)> = core::package_files(&pkg, true)
+        .unwrap()
+        .into_iter()
+        .map(|f| (f.path, f.size))
+        .collect();
+    files.sort();
+    assert_eq!(
+        files,
+        [("Ships/Hull.fbx".into(), 11), ("Ships/Readme.txt".into(), 2)],
+        "folders left out"
+    );
+    assert_eq!(
+        core::extract(&pkg, "Ships/Hull.fbx").unwrap().as_deref(),
+        Some(&b"model bytes"[..])
+    );
+    assert_eq!(core::extract(&pkg, "Ships/Missing.fbx").unwrap(), None);
+
+    // indexed by a scan; one indexed before .7z was readable (no files, no error) is read again
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    let db = core::connect(&data).unwrap();
+    let n = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(n("select count(*) from files where pkg='3D/Ships/Ships.7z'"), 2);
+    db.execute_batch("delete from files; delete from files_fts; update packages set nfiles=0")
+        .unwrap();
+    core::open_db(&data).unwrap();
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    assert_eq!(n("select count(*) from files where pkg='3D/Ships/Ships.7z'"), 2);
+
+    // a damaged one is an error, not an empty package
+    fs::write(root.join("3D/Bad.7z"), b"7z\xbc\xaf\x27\x1c not really").unwrap();
+    assert!(core::package_files(&root.join("3D/Bad.7z"), false).is_err());
+}
+
+#[test]
 fn hidden_folders_are_not_assets() {
     let t = tempfile::tempdir().unwrap();
     let root = t.path();

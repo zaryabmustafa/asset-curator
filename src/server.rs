@@ -741,8 +741,8 @@ async fn review(State(a): S) -> R {
                 let store_cat: Option<Vec<String>> = looked
                     .iter()
                     .find_map(|(c, _, _)| serde_json::from_str(c.as_deref()?).ok());
-                let why = if pk.iter().any(|p| matches!(ext(p).as_str(), "rar" | "7z")) {
-                    "Can't look inside .rar/.7z files".to_string()
+                let why = if pk.iter().any(|p| ext(p) == "rar") {
+                    "Can't look inside .rar files".to_string()
                 } else if ids.is_empty() {
                     "Not on the Asset Store".into()
                 } else if let Some(c) = &store_cat {

@@ -59,7 +59,8 @@ loose files are returned; refine the search if you hit that.
 
 ![Files inside search](images/files.png)
 
-`.rar` and `.7z` archives are listed as assets, but their contents are not indexed.
+`.zip` and `.7z` archives are indexed like packages (without preview thumbnails). `.rar` archives are listed as
+assets, but their contents are not indexed.
 
 ## Detail panel
 
