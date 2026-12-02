@@ -238,8 +238,8 @@ mark { background: var(--mark); color: var(--mag-ink); }
 
 /* motion. One authored moment: the violet slice box snaps onto the picked tile, like a sprite selection on an
    atlas. The rest only explains state: panels and dialogs arrive, controls answer a press. Nothing moves on page
-   load or scroll, the grid never animates per tile, and exits are instant. Spatial movement only when the system
-   allows it; with reduced motion, arrivals are a short fade. */
+   load or scroll, the grid never animates per tile, and exits are instant (a folder list closes in 110 ms).
+   Spatial movement only when the system allows it; with reduced motion, arrivals are a short fade. */
 :root { --out: cubic-bezier(.16, 1, .3, 1); }
 .btn, .chipf, .t, .ib, .nv, .ct > a, a.ct, .who button.me { transition: border-color .12s, background-color .12s, color .12s; }
 .toast { animation: toast-out 4s forwards, toast-in .2s var(--out); } /* listed last: it wins the opacity while it runs */
@@ -247,7 +247,7 @@ mark { background: var(--mark); color: var(--mag-ink); }
 @keyframes fade { from { opacity: 0; } }
 .ins, .pw-pop:popover-open { animation: fade .16s ease-out; }
 @media (prefers-reduced-motion: no-preference) {
-  .btn:active:not(:disabled), .chipf:active, .t:active { translate: 0 1px; }
+  .btn:active:not(:disabled), .chipf:active { translate: 0 1px; } /* tiles answer with the selection snap */
   .t.pick { animation: pick .24s var(--out); }
   .t.pick .hd { animation: snap .24s var(--out); }
   .t.pick i.hd:nth-of-type(1) { --dx: -6px; --dy: -6px; }
@@ -266,3 +266,5 @@ mark { background: var(--mark); color: var(--mag-ink); }
 }
 @keyframes ins-slide { from { translate: 100% 0; } }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .22s; }
+.swap, .swap * { transition: none !important; } /* a theme swap changes every colour at once */
+@media (prefers-reduced-motion: reduce) { .toast { animation: toast-out 4s step-end forwards; } } /* at once, then gone */

@@ -32,7 +32,12 @@
   const still = matchMedia('(prefers-reduced-motion: reduce)')
   // the whole page crossfades between themes where the browser can, instead of flashing
   const swapTheme = () => {
-    const go = () => (theme = setTheme(other))
+    const root = document.documentElement
+    root.classList.add('swap') // no colour easing: everything changes in the same frame
+    const go = () => {
+      theme = setTheme(other) // a view transition calls this a frame later, so the class comes off after it
+      requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('swap')))
+    }
     document.startViewTransition && !still.matches ? document.startViewTransition(go) : go()
   }
   const other = $derived(theme === 'dark' ? 'light' : 'dark')
