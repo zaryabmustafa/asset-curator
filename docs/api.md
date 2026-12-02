@@ -151,11 +151,13 @@ Every asset, including those in the inbox and `_Needs Review`.
   "mtime": 1764570000.0,
   "version": "3.2.1",
   "thumb": "/thumb/Tools/Behavior%20AI/Emerald%20AI%203.0/Info.jpg?v=1764590400000",
-  "latest": {"id": "...", "name": "3.3.0", "date": "...", "newer": true, "checked": 1764633600000}
+  "latest": {"id": "...", "name": "3.3.0", "date": "...", "newer": true, "checked": 1764633600000},
+  "models": 12
 }]
 ```
 
-- `kind` is `folder` (an asset folder) or `package` (a loose package file).
+- `kind` is `folder` (an asset folder), `package` (a loose package file) or `model` (a loose model file; `path` is
+  the model, the files named after it are its loose files).
 - `packages` is sorted newest version first (store version ID, then version name, then modification time). `store` is the metadata found in the package header,
   passed through as is, or `null`. `error` is set when the package can't be read.
 - `thumb` is a small copy of the first image in the folder (`/thumb/{path}`, see below), or a package preview
@@ -163,6 +165,7 @@ Every asset, including those in the inbox and `_Needs Review`.
 - `latest` is the newest version on the Asset Store, or `null` when unknown. `newer` is true when it is newer than
   the newest package here (also for a re-upload under the same version name). `checked` is when Curator last read
   the store page (ms since 1970).
+- `models` is how many 3D model files it holds, loose or inside its packages.
 
 ### `GET /api/asset/{id}`
 

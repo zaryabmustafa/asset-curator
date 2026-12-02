@@ -168,6 +168,12 @@ fn organize_scan_undo() {
         )
         .unwrap();
     assert_eq!(hits, 2, "trigram search finds substrings");
+    let mine = core::load_assets(&db)
+        .unwrap()
+        .into_iter()
+        .find(|a| a.name == "Mine")
+        .unwrap();
+    assert_eq!(mine.models, 2, "models inside a package count: Horse.fbx, Late.fbx");
 
     let dry = organize::organize(&root, &data, "_Unsorted", false, false, 0.0, "test").unwrap();
     assert_eq!((dry.moves.len(), dry.done), (2, 0));
@@ -1239,6 +1245,14 @@ fn loose_model_folders_are_one_asset_and_file_as_3d() {
     // filed from the inbox as one folder, into the 3D subcategory its name points to, and undoable
     core::open_db(&data).unwrap();
     core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    let models: Vec<(String, usize)> = core::load_assets(&core::connect(&data).unwrap())
+        .unwrap()
+        .into_iter()
+        .filter(|a| ["Car", "source"].contains(&a.name.as_str()))
+        .map(|a| (a.name, a.models))
+        .collect();
+    assert!(models.contains(&("Car".into(), 2)), "{models:?}"); // car.fbx, car.obj; the png isn't one
+    assert!(models.contains(&("source".into(), 0)), "{models:?}"); // a .psd only
     let before = tree(&root);
     assert_eq!(
         organize::organize(&root, &data, "_Unsorted", false, true, 0.0, "test")
