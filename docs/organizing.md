@@ -162,11 +162,21 @@ in this order:
 
    Textures count little because almost every pack has them.
 
+   An item that comes out as plain `3D` goes on to the store's 3D subcategory its name points to, so it lands
+   beside store packages of its kind: `PoliceCar.fbx` goes to `3D/Vehicles/Land/`, `Zombie Town` to
+   `3D/Environments/Urban/`, `donkey.glb` to `3D/Characters/Animals/`. Curator reads the item's own name first,
+   then its folders, then what most of its model files are called. Scene words win (`Zombie Town` is a town),
+   then vehicles, characters, vegetation and props. The subcategories it uses: Environments (Urban, Industrial,
+   Dungeons, Historic, Landscapes, Sci-Fi), Vehicles (Space, Air, Sea, Land), Characters (Robots, Creatures,
+   Animals, Humanoids), Vegetation (Trees, Plants) and Props (Guns, Weapons, Furniture). A name that matches
+   nothing stays in `3D`.
+
 3. **`_Needs Review`.** If neither gives an answer (for example a `.rar` or `.7z`, whose contents Curator can't
    read), the item goes to `_Needs Review/<name>/`.
 
 Non-store items keep their name. A loose file such as `Footsteps.zip` goes into a folder named after it:
-`Audio/Footsteps/Footsteps.zip`.
+`Audio/Footsteps/Footsteps.zip`. A single model goes the same way with the files named after it:
+`3D/Vehicles/Land/PoliceCar/` gets `PoliceCar.fbx`, `PoliceCar.mtl` and `PoliceCar_albedo.png`. Packs move whole.
 
 ### Needs review
 
@@ -203,7 +213,9 @@ categories:
 
 What a re-sort leaves alone: `_Duplicates/`, hidden folders (names starting with `.`), items mapped to `null` in `folders.json`, and items without a store
 category that already sit under a store top-level folder (`2D`, `3D`, `Add-Ons`, `Audio`, `Decentralization`,
-`Essentials`, `Templates`, `Tools`, `VFX`) or in `_Needs Review`. Store packages are moved to their current
+`Essentials`, `Templates`, `Tools`, `VFX`) or in `_Needs Review`. One exception: models that aren't from the store
+and sit directly in `3D/` or in a dump folder there (`3D/FBX/`) move to the 3D subcategory their name points to;
+ones whose name matches nothing stay. Store packages are moved to their current
 category even if they were sorted before.
 
 From the command line, `organize --all` prints the plan and `--apply` plans and applies in one step:

@@ -75,7 +75,7 @@ export function ago(ms) {
 export const day = (d) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 
 /** Files the 3D viewer can open, and where to load them from (a /lib url, or pulled out of their package). */
-export const isModel = (path) => ['fbx', 'obj', 'gltf', 'glb', 'dae'].includes(path.split('.').pop().toLowerCase())
+export const isModel = (path) => ['fbx', 'obj', 'gltf', 'glb', 'dae', 'stl', 'ply', 'usdz'].includes(path.split('.').pop().toLowerCase())
 export const modelSource = (f) => ({
   name: f.name,
   pkg: f.pkg,

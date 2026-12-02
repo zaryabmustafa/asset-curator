@@ -3,7 +3,7 @@ use anyhow::Result;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -12,6 +12,62 @@ use std::time::UNIX_EPOCH;
 
 pub const PKG_EXT: &[&str] = &["unitypackage", "zip", "rar", "7z"];
 pub const IMG_EXT: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
+/// 3D model formats (kind "model"); the 3D viewer opens the ones in ui/src/lib.js `isModel`.
+pub const MODEL_EXT: &[&str] = &[
+    "fbx", "obj", "gltf", "glb", "dae", "blend", "max", "ma", "mb", "3ds", "stl", "ply", "usdz", "usd", "c4d",
+];
+/// Subfolders a downloaded 3D model is split into (`Robot/source/robot.fbx`, `Robot/textures/`): part of one asset.
+const MODEL_PARTS: &[&str] = &[
+    "source",
+    "sources",
+    "textures",
+    "texture",
+    "tex",
+    "maps",
+    "materials",
+    "fbx",
+    "obj",
+    "gltf",
+    "glb",
+    "blend",
+    "blender",
+    "max",
+    "3ds max",
+    "maya",
+    "c4d",
+    "dae",
+    "collada",
+    "stl",
+    "usd",
+    "usdz",
+    "renders",
+    "render",
+    "previews",
+    "preview",
+    "images",
+    "screenshots",
+    "model",
+    "models",
+    "mesh",
+    "meshes",
+    "__macosx",
+];
+/// Folders that hold loose models rather than one pack (`3D/FBX/`, `New folder/`): their models are sorted one by one.
+pub const DUMP_NAMES: &[&str] = &[
+    "fbx",
+    "obj",
+    "gltf",
+    "glb",
+    "blend",
+    "dae",
+    "stl",
+    "usdz",
+    "models",
+    "model",
+    "meshes",
+    "mesh",
+    "new folder",
+];
 const SKIP_DIRS: &[&str] = &["_Duplicates", "#recycle", "@eaDir", ".Recycle.Bin"];
 const MAX_PREVIEWS: usize = 300; // ponytail: per package cap keeps the db small; raise if every thumbnail matters
 
@@ -131,7 +187,7 @@ pub fn version_from(name: &str) -> String {
 pub fn kind_of(path: &str) -> &'static str {
     match ext(path).as_str() {
         "prefab" => "prefab",
-        "fbx" | "obj" | "blend" | "dae" | "max" | "ma" | "mb" | "3ds" => "model",
+        e if MODEL_EXT.contains(&e) => "model",
         "png" | "jpg" | "jpeg" | "tga" | "psd" | "exr" | "tif" | "tiff" | "bmp" | "hdr" | "gif" => "texture",
         "mat" => "material",
         "wav" | "mp3" | "ogg" | "aif" | "aiff" | "flac" => "audio",
@@ -635,7 +691,63 @@ fn one_product(names: &[String]) -> bool {
     !first.is_empty() && bare.all(|b| b == first)
 }
 
-/// A folder is one asset if it has an Info image, Unity project files, or no subfolders (unless it is a flat
+/// Single models among one folder's files, sorted: each model with its sidecars, the files named after it
+/// (`car.fbx` + `car.mtl`, `car_albedo.png`; `car.obj` joins `car.fbx`). A file matching several models goes with
+/// the longest name; archives and files matching none are left out.
+pub fn model_groups(files: &[PathBuf]) -> Vec<Vec<PathBuf>> {
+    let mut files = files.to_vec();
+    files.sort();
+    let stem = |p: &Path| {
+        p.file_stem()
+            .map(|s| s.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    };
+    let model = |p: &Path| kind_of(&fname(p)) == "model";
+    let mut groups: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    for f in files.iter().filter(|f| model(f) && !stem(f).is_empty()) {
+        groups.entry(stem(f)).or_default().push(f.clone());
+    }
+    for f in files
+        .iter()
+        .filter(|f| !model(f) && !PKG_EXT.contains(&ext(&fname(f)).as_str()))
+    {
+        let s = stem(f);
+        let owner = groups
+            .keys()
+            .filter(|m| {
+                s == **m
+                    || s.strip_prefix(m.as_str())
+                        .is_some_and(|r| r.starts_with(['_', '-', '.', ' ']))
+            })
+            .max_by_key(|m| m.len())
+            .cloned();
+        if let Some(m) = owner {
+            groups.entry(m).or_default().push(f.clone());
+        }
+    }
+    groups.into_values().collect()
+}
+
+/// A 3D model download: every subfolder is a model part (source, textures, fbx, ...) and there is a model file,
+/// either in the folder itself or, with two or more parts, inside them. One lone part folder (`3D/FBX/`) stays a
+/// category. ponytail: a category holding only folders named like parts (`Models/FBX`, `Models/OBJ`) becomes one
+/// asset; the re-sort preview shows it before anything moves.
+fn model_folder(d: &Path, dirs: &[PathBuf], names: &[String]) -> bool {
+    let dirs: Vec<&PathBuf> = dirs.iter().filter(|p| !fname(p).starts_with('.')).collect();
+    let model = |n: &str| kind_of(n) == "model";
+    if dirs.is_empty()
+        || !dirs
+            .iter()
+            .all(|p| MODEL_PARTS.contains(&fname(p).to_lowercase().as_str()))
+    {
+        return false;
+    }
+    names.iter().any(|n| model(n))
+        || (dirs.len() >= 2 && dirs.iter().any(|p| walk_files(p, d).iter().any(|f| model(&f.path))))
+}
+
+/// A folder is one asset if it has an Info image, Unity project files, is a 3D model download (`model_folder`) or
+/// has no subfolders (unless it is a flat
 /// dump of several packages without images, like Unsorted/; versions of one product still count as one asset). Otherwise it is a category: each loose package
 /// file in it is an asset, and its subfolders are searched. The inbox and _Needs Review at the root are always
 /// containers (_Duplicates is skipped).
@@ -668,13 +780,20 @@ pub fn classify(root: &Path, start: Option<&Path>, inbox: &str) -> Vec<Found> {
         let n_pkg = names.iter().filter(|n| is(n, PKG_EXT)).count();
         let has_img = names.iter().any(|n| is(n, IMG_EXT));
         let container = d.parent() == Some(root) && [inbox, crate::organize::REVIEW].contains(&fname(&d).as_str());
+        let groups = model_groups(&files);
+        // a folder of loose models (3D/FBX/) is no pack: only models and their sidecars, under a generic name
+        let dump = dirs.is_empty()
+            && DUMP_NAMES.contains(&fname(&d).to_lowercase().as_str())
+            && groups.iter().map(Vec::len).sum::<usize>() == files.len();
         let is_asset = d != root
             && d != start
             && !container
+            && !dump
             && (names.iter().any(|n| n.starts_with("info") && is(n, IMG_EXT))
                 || dirs.iter().any(|p| fname(p).eq_ignore_ascii_case("assets"))
                 || names.iter().any(|n| n.ends_with(".meta"))
-                || (dirs.is_empty() && !files.is_empty() && !(n_pkg >= 2 && !has_img && !one_product(&names))));
+                || (dirs.is_empty() && !files.is_empty() && !(n_pkg >= 2 && !has_img && !one_product(&names)))
+                || (n_pkg == 0 && model_folder(&d, &dirs, &names)));
         if !is_asset {
             for f in files.iter().filter(|f| is(&fname(f).to_lowercase(), PKG_EXT)) {
                 let Ok(m) = f.metadata() else { continue };
@@ -695,6 +814,38 @@ pub fn classify(root: &Path, start: Option<&Path>, inbox: &str) -> Vec<Found> {
                         mtime: mtime(&m),
                     }],
                     loose: vec![],
+                    path: r,
+                });
+            }
+            // each loose model is an asset of its own, with the files named after it
+            for g in groups {
+                let r = rel(&g[0], root);
+                let loose: Vec<Stat> = g
+                    .iter()
+                    .filter_map(|f| {
+                        let m = f.metadata().ok()?;
+                        Some(Stat {
+                            path: rel(f, root),
+                            size: m.len(),
+                            mtime: mtime(&m),
+                        })
+                    })
+                    .collect();
+                out.push(Found {
+                    id: id_of(&r),
+                    kind: "model",
+                    name: g[0]
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    category: cats.clone(),
+                    images: loose
+                        .iter()
+                        .map(|l| l.path.clone())
+                        .filter(|p| is(&p.to_lowercase(), IMG_EXT))
+                        .collect(),
+                    packages: vec![],
+                    loose,
                     path: r,
                 });
             }

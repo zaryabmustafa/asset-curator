@@ -56,6 +56,14 @@
           dae: async () => (await new (await import('three/examples/jsm/loaders/ColladaLoader.js')).ColladaLoader(manager).loadAsync(src)).scene,
         }
         load.glb = load.gltf
+        // STL and PLY are bare meshes: give them a plain material (PLY may carry vertex colours)
+        const mesh = (g) => {
+          g.computeVertexNormals() // scanners often save none, some STL exporters save zeros
+          return new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: !!g.attributes.color }))
+        }
+        load.stl = async () => mesh(await new (await import('three/examples/jsm/loaders/STLLoader.js')).STLLoader(manager).loadAsync(src))
+        load.ply = async () => mesh(await new (await import('three/examples/jsm/loaders/PLYLoader.js')).PLYLoader(manager).loadAsync(src))
+        load.usdz = async () => new (await import('three/examples/jsm/loaders/USDZLoader.js')).USDZLoader(manager).loadAsync(src)
         const obj = await load[ext]()
         root = obj
 
