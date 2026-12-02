@@ -97,7 +97,9 @@ version names number by number (`1.2.10` is older than `1.10`). Updates are not 
 [offline mode](configuration.md#offline-mode), and nothing shows until the first store check after indexing.
 
 To check one asset now, open it and press **Re-check** under *On the store* (Editors and Admins). It also reads the
-asset's folder again, so a package you replaced by hand shows right away instead of after the daily scan. Admins can
+asset's folder again, so a package you replaced by hand shows right away instead of after the daily scan, and
+renames its store packages to `<title> v<version>.unitypackage` (logged and undoable, see
+[Package file names](organizing.md#package-file-names)). Admins can
 retry failed lookups (every scan does) or re-check every product under **Settings › Asset Store**.
 
 ## Duplicates

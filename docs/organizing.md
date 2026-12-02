@@ -105,19 +105,27 @@ category path. The category names come from that page.
 Folder and file names are made safe for Windows and SMB: characters like `< > : " / \ | ? *` become spaces, and
 trailing dots and spaces are dropped.
 
-### Version in the file name
+### Package file names
 
-When a store package's file name doesn't carry the version recorded inside it, Curator renames it:
+A `.unitypackage` from the Asset Store is named after the title and version recorded inside it:
+`<title> v<version>.unitypackage`, made safe for Windows like folder names.
 
-| File name | Version inside | Renamed to |
+| File name | Inside | Renamed to |
 |---|---|---|
-| `Emerald AI v3.1.unitypackage` | `3.2.1` | `Emerald AI v3.2.1.unitypackage` |
-| `EmeraldAI.unitypackage` | `3.2.1` | `EmeraldAI v3.2.1.unitypackage` |
-| `Emerald AI 3.2.1.unitypackage` | `3.2.1` | unchanged |
+| `FPS Engine v1.6.2 (04 Nov 2026).unitypackage` | FPS Engine, `1.6.2` | `FPS Engine v1.6.2.unitypackage` |
+| `fps_engine.unitypackage` | FPS Engine, `1.6.2` | `FPS Engine v1.6.2.unitypackage` |
+| `Horse.unitypackage` | Horse: Deluxe, `1.3` | `Horse Deluxe v1.3.unitypackage` |
+| `FPS Engine v1.6.2.unitypackage` | FPS Engine, `1.6.2` | unchanged |
+| `FPS Engine v1.6.2 (2).unitypackage` | FPS Engine, `1.6.2` | unchanged (kept apart from another copy) |
 
-The last dotted number in the name is replaced; if there is none, ` v<version>` is appended. A package being
-moved is renamed as it moves; a package already in the right place is renamed where it is. Each rename is a
-logged, undoable move.
+A name that differs only in upper and lower case is left alone. Other packages (zips, and `.unitypackage` files
+whose header has a version but no title) keep their name; only a version in it that disagrees with the one inside
+is corrected (`Kit v1.0.unitypackage` with `1.2` inside becomes `Kit v1.2.unitypackage`; with no version in the
+name, ` v<version>` is appended).
+
+Packages are renamed when they're filed from the inbox (as they move), in a whole-library re-sort (where they
+are), and when someone presses **Re-check** on an asset folder (its packages, where they are). If the new name is
+taken, ` (2)`, ` (3)` and so on is added. Each rename is a logged, undoable move.
 
 ### Items not on the store
 
@@ -295,14 +303,14 @@ U:\
     └── Behavior AI\
         └── Emerald AI 3.0\
             ├── Emerald AI v3.0.4.unitypackage
-            ├── Emerald AI v3.2.1.unitypackage   merged and renamed to its real version
+            ├── Emerald AI 3.0 v3.2.1.unitypackage   merged, named after the title and version inside
             └── Info.jpg                          store cover; replaced Info.png in the scan after the move
 ```
 
 `moves.log` gains one line per move, all with the same run:
 
 ```json
-{"run":"1764570000000","trigger":"inbox","by":"auto","src":"_Unsorted/Emerald AI v3.1.unitypackage","dst":"Tools/Behavior AI/Emerald AI 3.0/Emerald AI v3.2.1.unitypackage"}
+{"run":"1764570000000","trigger":"inbox","by":"auto","src":"_Unsorted/Emerald AI v3.1.unitypackage","dst":"Tools/Behavior AI/Emerald AI 3.0/Emerald AI 3.0 v3.2.1.unitypackage"}
 {"run":"1764570000000","trigger":"inbox","by":"auto","src":"_Unsorted/Footsteps Pack","dst":"Audio/Footsteps Pack"}
 {"run":"1764570000000","trigger":"inbox","by":"auto","src":"_Unsorted/weird-thing.rar","dst":"_Needs Review/weird-thing/weird-thing.rar"}
 ```
