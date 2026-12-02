@@ -46,6 +46,7 @@ can.
 | **File inbox** | | yes | yes |
 | File items from Needs review | | yes | yes |
 | Re-check one asset on the Asset Store | | yes | yes |
+| Save pictures drawn from 3D models as card images | | yes | yes |
 | Preview, apply or discard a whole-library re-sort | | | yes |
 | Undo a run | | | yes |
 | Delete an older version of an asset (for good) | | | yes |

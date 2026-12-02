@@ -147,6 +147,12 @@ category; their tiles say `3D`. Open one and its biggest model shows in the deta
 when the asset has no picture; otherwise press **View in 3D** there (and **Show pictures** to go back). With
 several models, pick one from the list. The arrow button opens it full screen.
 
+**Pictures for models.** An asset without a picture of its own gets one from its main model (its biggest file the
+viewer opens): when an Editor or Admin opens it, the opening view is saved as its card image. In **3D models**,
+**Render pictures** does that for every asset in the library still without one, one model at a time in that
+browser tab. The pictures are kept in the index (`curator.db`), never written into the library, and stay with a
+model when it moves. A `.blend` file shows the preview Blender saved in it, as long as the asset has nothing else.
+
 Click **View** or **View in 3D** on a model file to open it full screen. Curator opens `.fbx`, `.obj`, `.gltf`, `.glb`, `.dae`, `.stl`,
 `.ply` and `.usdz`, loose or inside a `.unitypackage` or `.zip`.
 

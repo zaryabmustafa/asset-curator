@@ -1357,3 +1357,113 @@ fn back_to_back_runs_undo_separately() {
     let (b, _) = organize::apply(&root, &data, &[], &[], "test", "test").unwrap();
     assert!(b.parse::<u64>().unwrap() > a.parse::<u64>().unwrap(), "{a} then {b}");
 }
+
+/// A minimal .blend: header, a REND block to skip, the TEST preview (w x h RGBA, bottom row first), ENDB.
+fn fake_blend(w: i32, h: i32, px: &[u8]) -> Vec<u8> {
+    let mut b = b"BLENDER-v300".to_vec();
+    let block = |b: &mut Vec<u8>, code: &[u8], data: &[u8]| {
+        b.extend(code);
+        b.extend((data.len() as i32).to_le_bytes());
+        b.extend([0u8; 8]); // old pointer (8 bytes: '-')
+        b.extend([0u8; 8]); // SDNA index, count
+        b.extend(data);
+    };
+    block(&mut b, b"REND", &[7u8; 24]);
+    let mut test = [w.to_le_bytes(), h.to_le_bytes()].concat();
+    test.extend(px);
+    block(&mut b, b"TEST", &test);
+    block(&mut b, b"ENDB", &[]);
+    b
+}
+
+#[test]
+fn blend_previews_are_read() {
+    let t = tempfile::tempdir().unwrap();
+    // 1 x 2: stored bottom (red) first, then top (blue)
+    let blend = fake_blend(1, 2, &[255, 0, 0, 255, 0, 0, 255, 255]);
+    let plain = t.path().join("a.blend");
+    fs::write(&plain, &blend).unwrap();
+    let gz = t.path().join("b.blend");
+    let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    e.write_all(&blend).unwrap();
+    fs::write(&gz, e.finish().unwrap()).unwrap();
+    for p in [&plain, &gz] {
+        let png = core::blend_thumb(p).unwrap().expect("a preview");
+        let img = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(img.dimensions(), (1, 2));
+        assert_eq!(img.get_pixel(0, 0).0, [0, 0, 255, 255], "top row first");
+        assert_eq!(img.get_pixel(0, 1).0, [255, 0, 0, 255]);
+    }
+    let none = t.path().join("c.blend");
+    fs::write(
+        &none,
+        b"BLENDER-v300ENDB\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+    )
+    .unwrap();
+    assert_eq!(core::blend_thumb(&none).unwrap(), None);
+    fs::write(&none, b"not a blend file at all").unwrap();
+    assert_eq!(core::blend_thumb(&none).unwrap(), None);
+}
+
+#[test]
+fn model_renders_become_card_images_and_follow_moves() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    fs::create_dir_all(root.join("_Unsorted/Truck/textures")).unwrap();
+    fs::write(root.join("_Unsorted/Truck/truck.fbx"), b"big model").unwrap();
+    fs::write(root.join("_Unsorted/Truck/wheel.obj"), b"obj").unwrap();
+    touch(&root.join("_Unsorted/Truck/textures/t.png"));
+    fs::create_dir_all(root.join("3D/Statue")).unwrap();
+    fs::write(root.join("3D/Statue/statue.blend"), fake_blend(1, 1, &[1, 2, 3, 255])).unwrap();
+    core::open_db(&data).unwrap();
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    let db = core::connect(&data).unwrap();
+    let get = |name: &str| {
+        core::load_assets(&db)
+            .unwrap()
+            .into_iter()
+            .find(|a| a.name == name)
+            .unwrap()
+    };
+
+    let truck = get("Truck");
+    assert_eq!(
+        truck.render,
+        Some(core::render_key("truck.fbx", 9)),
+        "the biggest model"
+    );
+    assert_eq!(truck.thumb, None);
+    let statue = get("Statue");
+    assert_eq!(statue.render, None, "a .blend can't be drawn in the browser");
+    assert!(statue
+        .thumb
+        .unwrap()
+        .starts_with("/blendthumb/3D/Statue/statue.blend?v="));
+
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(4, 3)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let png = png.into_inner();
+    assert!(
+        core::save_render(&db, &truck.id, "wheel.obj", 3, &png).is_err(),
+        "only the main model"
+    );
+    assert!(core::save_render(&db, &truck.id, "truck.fbx", 9, b"not an image").is_err());
+    let thumb = core::save_render(&db, &truck.id, "truck.fbx", 9, &png)
+        .unwrap()
+        .unwrap();
+    assert!(thumb.starts_with("/render/"), "{thumb}");
+    assert_eq!(
+        get("Truck").thumb.as_deref(),
+        Some(thumb.as_str()),
+        "on the card at once"
+    );
+
+    // filed into 3D/Vehicles/Land and scanned again: the card image is still there
+    organize::organize(&root, &data, "_Unsorted", false, true, 0.0, "test").unwrap();
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    let moved = get("Truck");
+    assert_eq!(moved.path, "3D/Vehicles/Land/Truck");
+    assert_eq!(moved.thumb.as_deref(), Some(thumb.as_str()));
+}

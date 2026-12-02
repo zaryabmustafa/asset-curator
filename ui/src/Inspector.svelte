@@ -53,6 +53,7 @@
     checking = deleting = false
     show3d = null
     pick = 0
+    shot = false
     get('/api/asset/' + id).then((d) => (data = d)).catch((e) => (err = e.message))
   })
   $effect(() => (find = filter))
@@ -66,6 +67,17 @@
   // a loose model finds its textures among the asset's own files, by name
   const textures = $derived(new Map((data?.files || []).filter((f) => f.url && f.kind === 'texture').map((f) => [f.name.toLowerCase(), f.url])))
   const source = (f) => ({ ...modelSource(f), textures: f.pkg ? null : textures })
+
+  // an asset without a picture gets one: the opening view of its main model, saved for its card (Editors)
+  let shot = $state(false)
+  const shoots = $derived(can?.edit && !a?.thumb && !shot && pick === 0)
+  async function saveShot(m, blob) {
+    const at = id
+    if (!blob) return
+    shot = true
+    const r = await fetch(`/api/asset/${at}/render?name=${encodeURIComponent(m.name)}&size=${m.size}`, { method: 'POST', body: blob }).catch(() => null)
+    if (r?.ok) refresh?.() // the grid shows it
+  }
   const store = $derived(a?.packages.find((p) => p.store)?.store)
   const sid = $derived(a && storeId(a))
   const main = $derived(a?.packages[0])
@@ -86,7 +98,7 @@
   {:else if a}
     {#if live3d}
       {@const m = models[pick] || models[0]}
-      {#key m.path}<ModelViewer inline {...source(m)} onexpand={() => view3d(source(m))} />{/key}
+      {#key m.path}<ModelViewer inline {...source(m)} onexpand={() => view3d(source(m))} onshot={shoots ? (b) => saveShot(m, b) : null} />{/key}
     {:else if (a.images[cover] || a.thumb) && failed !== (a.images[cover] || a.thumb)}
       <button class="zoom" onclick={() => lb.showModal()} aria-label="View image full screen"><img class="cover" src={a.images[cover] || a.thumb} alt="" onerror={(e) => (failed = e.currentTarget.getAttribute('src'))} /></button>
       <dialog bind:this={lb} class="lb" aria-label="Images of {a.name}" onkeydown={(e) => (e.key === 'ArrowLeft' ? step(-1) : e.key === 'ArrowRight' && step(1))}

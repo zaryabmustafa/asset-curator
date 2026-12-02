@@ -51,10 +51,13 @@ curl -b jar 'http://localhost:8777/api/files?q=explosion%20wav'
 | `GET` | [`/api/materials`](#get-apimaterials) | Viewer |
 | `GET` | [`/prev/{id}`](#get-previd) | Viewer |
 | `GET` | [`/thumb/{path}`](#get-thumbpath) | Viewer |
+| `GET` | [`/render/{key}`](#get-renderkey) | Viewer |
+| `GET` | [`/blendthumb/{path}`](#get-blendthumbpath) | Viewer |
 | `GET` | [`/lib/{path}`](#get-libpath) | Viewer |
 | `POST` | [`/api/inbox/apply`](#post-apiinboxapply) | Editor |
 | `POST` | [`/api/file`](#post-apifile) | Editor |
 | `POST` | [`/api/asset/{id}/recheck`](#post-apiassetidrecheck) | Editor |
+| `POST` | [`/api/asset/{id}/render`](#post-apiassetidrender) | Editor |
 | `POST` | [`/api/plan`](#post-apiplan) | Admin |
 | `DELETE` | [`/api/plan`](#delete-apiplan) | Admin |
 | `POST` | [`/api/plan/apply`](#post-apiplanapply) | Admin |
@@ -161,11 +164,13 @@ Every asset, including those in the inbox and `_Needs Review`.
 - `packages` is sorted newest version first (store version ID, then version name, then modification time). `store` is the metadata found in the package header,
   passed through as is, or `null`. `error` is set when the package can't be read.
 - `thumb` is a small copy of the first image in the folder (`/thumb/{path}`, see below), or a package preview
-  (`/prev/{id}`), or `null`. `images` are the full-size originals.
+  (`/prev/{id}`), or a picture drawn from its main model (`/render/{key}`), or the preview inside a loose `.blend`
+  (`/blendthumb/{path}`), in that order, or `null`. `images` are the full-size originals.
 - `latest` is the newest version on the Asset Store, or `null` when unknown. `newer` is true when it is newer than
   the newest package here (also for a re-upload under the same version name). `checked` is when Curator last read
   the store page (ms since 1970).
-- `models` is how many 3D model files it holds, loose or inside its packages.
+- `models` is how many 3D model files it holds, loose or inside its packages. `render` is the key a picture of its
+  main model is kept under, or `null` when it has no model the viewer opens.
 
 ### `GET /api/asset/{id}`
 
@@ -304,6 +309,18 @@ tall), JPEG, or PNG when the image has transparency. It is made on the first req
 image does; responses can be cached for a year. GIF and WebP images, and images Curator can't read, redirect to
 [`/lib/{path}`](#get-libpath). A path that leads out of the library, or isn't an image, is refused.
 
+### `GET /render/{key}`
+
+A picture the browser drew from an asset's main model, saved with
+[`POST /api/asset/{id}/render`](#post-apiassetidrender): JPEG or PNG, at most 480 px wide, kept in `curator.db`.
+Responses can be cached for a year (the `v` in the asset's `thumb` changes with a new picture).
+
+### `GET /blendthumb/{path}`
+
+The preview Blender saves inside a library `.blend` file, as PNG, by the file's URL-encoded path. Made on the first
+request and kept in `thumbs/`. Plain and gzip-compressed `.blend` files are read; a file without a preview, or
+zstd-compressed, or in a format Curator doesn't know, returns an error (the tile shows "no preview").
+
 ### `GET /lib/{path}`
 
 Any file under the library root, by its URL-encoded path. Used for images, downloads and audio. A path that
@@ -367,6 +384,15 @@ daily scan. Then looks its products up on the Asset Store now, ignoring the
 weekly cache, and returns the updated asset (with its new `latest`). Takes a few seconds. Fails while a scan is
 running, when the store doesn't answer (the cached answer stays), with `--offline` (after re-reading the folder), or
 for assets not from the store.
+
+### `POST /api/asset/{id}/render`
+
+Saves a picture of the asset's main model as its card image. `?name=<file name>&size=<bytes>` name the model the
+picture shows; the body is the image (JPEG or PNG). The main model is the asset's biggest file the 3D viewer opens
+(`render` in [`GET /api/assets`](#get-apiassets) is its key); a picture of any other file, or a body that isn't an
+image, is refused. The picture is kept under the model's file name and size, so it stays when the asset moves. It
+becomes the asset's `thumb` unless the asset has a picture of its own. Returns `{"thumb": "/render/…"}`. The web
+UI sends one when it shows a model asset without a picture, and from **Render pictures** in **3D models**.
 
 ### `GET /api/settings`
 

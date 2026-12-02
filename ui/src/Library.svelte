@@ -2,7 +2,8 @@
   import Icon from './Icon.svelte'
   import Tile from './Tile.svelte'
   import EmptyState from './EmptyState.svelte'
-  import { get, send, href, size, inDir, sortAssets, fullPath, plural } from './lib.js'
+  import ModelViewer from './ModelViewer.svelte'
+  import { get, send, href, size, inDir, sortAssets, fullPath, plural, isModel, modelSource } from './lib.js'
   let { assets, summary, route, q, sort, selected, select, refresh, version, error, walking, rescan, clearSearch, can } = $props()
 
   const inboxName = $derived(summary?.inbox_name || '_Unsorted')
@@ -23,6 +24,32 @@
     .sort((x, y) => x[0].localeCompare(y[0])).map(([k, list]) => ({ key: k, list: sortAssets(list, sort), size: list.reduce((s, a) => s + a.size, 0) }))
   const strips = $derived(stripsOf(library))
   const models = $derived(stripsOf(library.filter((a) => a.models)))
+
+  // card images for model assets without a picture: each main model drawn off screen, one at a time (Editors)
+  const unpictured = $derived(library.filter((a) => a.render && !a.thumb))
+  let batch = $state(null) // {n, i, done, item}: item is the viewer being drawn
+  async function renderAll() {
+    const list = [...unpictured]
+    batch = { n: list.length, i: 0, done: 0, item: null }
+    for (const a of list) {
+      if (!batch) return // stopped
+      batch.i++
+      const d = await get('/api/asset/' + a.id).catch(() => null)
+      const m = d?.files.filter((f) => isModel(f.path)).sort((x, y) => y.size - x.size)[0]
+      if (!m || !batch) continue
+      const textures = new Map(d.files.filter((f) => f.url && f.kind === 'texture').map((f) => [f.name.toLowerCase(), f.url]))
+      const blob = await new Promise((res) => {
+        const late = setTimeout(() => res(null), 30000) // a model that never finishes loading is skipped
+        batch.item = { key: a.id, ...modelSource(m), textures: m.pkg ? null : textures, onshot: (b) => (clearTimeout(late), res(b)) }
+      })
+      if (!batch) return
+      batch.item = null
+      const r = blob && (await fetch(`/api/asset/${a.id}/render?name=${encodeURIComponent(m.name)}&size=${m.size}`, { method: 'POST', body: blob }).catch(() => null))
+      if (r?.ok) batch.done++
+    }
+    batch = null
+    refresh(true) // the saved pictures are in the index, not the summary: reload the list
+  }
 
   // inbox plan: where each waiting item will go
   let plan = $state(null) // null until the server has worked it out
@@ -132,6 +159,19 @@
     </EmptyState>
   {/if}
 {:else if route.path === '/models'}
+  {#if can?.edit && (unpictured.length || batch)}
+    <div class="inbox-empty">
+      <Icon name="cube" />
+      {#if batch}
+        <span><b>Rendering pictures: {batch.i} of {batch.n}.</b> Keep this tab open; each model is drawn once and saved for its card.</span>
+        <button class="btn" onclick={() => ((batch = null), refresh(true))}>Stop</button>
+      {:else}
+        <span><b>{plural(unpictured.length, 'asset has', 'assets have')} no picture.</b> Curator can draw each one's main model and use that as its card.</span>
+        <button class="btn p" onclick={renderAll}>Render pictures</button>
+      {/if}
+    </div>
+  {/if}
+  {#if batch?.item}{#key batch.item.key}<div class="offstage" aria-hidden="true"><ModelViewer inline {...batch.item} /></div>{/key}{/if}
   {#each models as s (s.key)}
     {@const [top, sub] = s.key.split('/')}
     {@render grid(s.list, top, sub, `${plural(s.list.length, 'asset')} with 3D models · ${size(s.size)}`)}
@@ -166,3 +206,8 @@
     <p class="empty">Everything here is still in the inbox or waiting for review.</p>
   {/each}
 {/if}
+
+<style>
+  /* drawn but not shown: the batch renderer's viewer */
+  .offstage { position: fixed; left: -10000px; top: 0; width: 480px; }
+</style>

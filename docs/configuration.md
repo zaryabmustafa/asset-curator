@@ -105,12 +105,12 @@ presses **Scan now**.
 
 | File | What it is |
 |---|---|
-| `curator.db` (and `curator.db-wal`, `curator.db-shm`) | SQLite: the package and file index, preview thumbnails, the Asset Store lookup cache, user accounts and sessions |
+| `curator.db` (and `curator.db-wal`, `curator.db-shm`) | SQLite: the package and file index, preview thumbnails, pictures drawn from models, the Asset Store lookup cache, user accounts and sessions |
 | `moves.log` | One JSON line per move and per undo. The move log and undo read only this file |
 | `plan.json` | A whole-library re-sort preview waiting to be applied or discarded. Removed when applied |
 | `folders.json` | Optional map from your old folder names to categories. Edit it in **Settings › Folder map** or by hand; see [Organizing](organizing.md#items-not-on-the-store) |
 | `extract/` | Cache of files pulled out of packages for the 3D viewer, converted textures and material lookups. Never cleaned up by Curator |
-| `thumbs/` | Small copies of cover images for the library grid, made the first time a tile is shown. Never cleaned up by Curator |
+| `thumbs/` | Small copies of cover images and `.blend` previews for the library grid, made the first time a tile is shown. Never cleaned up by Curator |
 
 What you can delete, with Curator stopped:
 
@@ -118,6 +118,6 @@ What you can delete, with Curator stopped:
 - **`thumbs/`**: safe. It refills as people browse the library; the first scroll is slower until it does.
 - **`plan.json`**: safe. It is the same as pressing **Discard** on the re-sort preview.
 - **`curator.db`** (with its `-wal` and `-shm` files): rebuilds on the next scan, but you lose more than the index.
-  User accounts you created and sessions are gone (the environment admin is recreated on start), and every Asset
+  User accounts you created, sessions and pictures drawn from models are gone (the environment admin is recreated on start), and every Asset
   Store product is looked up again, one per second. `moves.log` is separate, so undo keeps working.
 - **`moves.log`**: don't. Without it the move log is empty and nothing can be undone.
