@@ -1333,3 +1333,13 @@ fn packs_stay_whole_and_single_models_sort_one_by_one() {
     }
     assert_eq!(tree(&root), before);
 }
+
+#[test]
+fn back_to_back_runs_undo_separately() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    fs::create_dir_all(&root).unwrap();
+    let (a, _) = organize::apply(&root, &data, &[], &[], "test", "test").unwrap();
+    let (b, _) = organize::apply(&root, &data, &[], &[], "test", "test").unwrap();
+    assert!(b.parse::<u64>().unwrap() > a.parse::<u64>().unwrap(), "{a} then {b}");
+}

@@ -1320,7 +1320,13 @@ pub fn apply(
     trigger: &str,
     by: &str,
 ) -> Result<(String, usize)> {
-    let run = now_ms().to_string();
+    // runs are named by the time, but never twice: two applies in one millisecond would undo as one
+    static LAST_RUN: Mutex<u64> = Mutex::new(0);
+    let run = {
+        let mut last = LAST_RUN.lock().unwrap_or_else(|e| e.into_inner());
+        *last = now_ms().max(*last + 1);
+        last.to_string()
+    };
     fs::create_dir_all(data)?;
     let mut log = fs::OpenOptions::new()
         .create(true)
