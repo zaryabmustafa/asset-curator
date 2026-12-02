@@ -1200,3 +1200,136 @@ fn a_new_cover_shows_before_the_cover_pass_ends() {
         "{loose:?}"
     );
 }
+
+#[test]
+fn loose_model_folders_are_one_asset_and_file_as_3d() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    touch(&root.join("Props/Robot/source/robot.fbx"));
+    touch(&root.join("Props/Robot/textures/robot_albedo.png"));
+    touch(&root.join("Props/Tree/tree.glb")); // a model beside its parts
+    touch(&root.join("Props/Tree/textures/bark.png"));
+    touch(&root.join("Props/Tree/.thumbs/x")); // hidden folders don't count
+    touch(&root.join("Models/FBX/a.fbx")); // a dump of loose models: a.fbx is an asset of its own
+    touch(&root.join("Art/source/s.psd")); // parts but no model: Art stays a category
+    touch(&root.join("Art/textures/t.png"));
+    touch(&root.join("_Unsorted/Car/FBX/car.fbx"));
+    touch(&root.join("_Unsorted/Car/OBJ/car.obj"));
+    touch(&root.join("_Unsorted/Car/Textures/car.png"));
+    assert_eq!(core::kind_of("Scene.GLB"), "model");
+
+    let mut found: Vec<(String, Vec<String>)> = core::classify(&root, None, "_Unsorted")
+        .into_iter()
+        .map(|f| (f.name, f.category))
+        .collect();
+    found.sort();
+    let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        found,
+        [
+            ("Car".into(), s(&["_Unsorted"])),
+            ("Robot".into(), s(&["Props"])),
+            ("Tree".into(), s(&["Props"])),
+            ("a".into(), s(&["Models", "FBX"])),
+            ("source".into(), s(&["Art"])),
+            ("textures".into(), s(&["Art"])),
+        ]
+    );
+
+    // filed from the inbox as one folder, into the 3D subcategory its name points to, and undoable
+    core::open_db(&data).unwrap();
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    let before = tree(&root);
+    assert_eq!(
+        organize::organize(&root, &data, "_Unsorted", false, true, 0.0, "test")
+            .unwrap()
+            .done,
+        1
+    );
+    assert!(tree(&root).contains(&"3D/Vehicles/Land/Car/FBX/car.fbx".to_string()));
+    assert!(tree(&root).contains(&"3D/Vehicles/Land/Car/Textures/car.png".to_string()));
+    organize::undo(&root, &data, None, "test").unwrap();
+    assert_eq!(tree(&root), before);
+}
+
+#[test]
+fn packs_stay_whole_and_single_models_sort_one_by_one() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    for f in [
+        "_Unsorted/PoliceCar.fbx", // one model in two formats, with its sidecars
+        "_Unsorted/PoliceCar.obj",
+        "_Unsorted/PoliceCar.mtl",
+        "_Unsorted/PoliceCar_albedo.png",
+        "_Unsorted/donkey.glb",
+        "_Unsorted/teapot.fbx",        // nothing in its name: plain 3D
+        "_Unsorted/notes.txt",         // no model: stays
+        "_Unsorted/Car Pack/car1.fbx", // a pack: moves whole
+        "_Unsorted/Car Pack/car2.fbx",
+        "_Unsorted/Car Pack/shared.png",
+        "_Unsorted/Zombie Town/source/town.fbx",
+        "_Unsorted/Zombie Town/textures/t.png",
+        "_Unsorted/New folder/tree.fbx", // a dump: each model on its own
+        "_Unsorted/New folder/tree_bark.png",
+        "_Unsorted/New folder/SciFiSword.obj",
+        "3D/FBX/dragon.fbx", // left loose in 3D earlier: a re-sort gives them a subcategory
+        "3D/FBX/thing.fbx",
+        "3D/Sheep/sheep.fbx",
+        "3D/Characters/Aoi/aoi.fbx", // already in a subcategory: stays
+    ] {
+        touch(&root.join(f));
+    }
+    let before = tree(&root);
+    core::open_db(&data).unwrap();
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+
+    organize::organize(&root, &data, "_Unsorted", false, true, 0.0, "test").unwrap();
+    let after_inbox = tree(&root);
+    for f in [
+        "3D/Vehicles/Land/PoliceCar/PoliceCar.fbx",
+        "3D/Vehicles/Land/PoliceCar/PoliceCar.obj",
+        "3D/Vehicles/Land/PoliceCar/PoliceCar.mtl",
+        "3D/Vehicles/Land/PoliceCar/PoliceCar_albedo.png",
+        "3D/Characters/Animals/donkey/donkey.glb",
+        "3D/teapot/teapot.fbx",
+        "_Unsorted/notes.txt",
+        "3D/Vehicles/Land/Car Pack/car1.fbx",
+        "3D/Vehicles/Land/Car Pack/shared.png",
+        "3D/Environments/Urban/Zombie Town/source/town.fbx",
+        "3D/Vegetation/Trees/tree/tree.fbx",
+        "3D/Vegetation/Trees/tree/tree_bark.png",
+        "3D/Props/Weapons/SciFiSword/SciFiSword.obj",
+    ] {
+        assert!(after_inbox.contains(&f.to_string()), "{f} in {after_inbox:#?}");
+    }
+
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    organize::organize(&root, &data, "_Unsorted", true, true, 0.0, "test").unwrap();
+    let resorted = tree(&root);
+    for f in [
+        "3D/Characters/Creatures/dragon/dragon.fbx",
+        "3D/FBX/thing.fbx",
+        "3D/Characters/Animals/Sheep/sheep.fbx",
+        "3D/Characters/Aoi/aoi.fbx",
+    ] {
+        assert!(resorted.contains(&f.to_string()), "{f} in {resorted:#?}");
+    }
+
+    // a model move only ever takes files inside the library
+    fs::write(t.path().join("outside.txt"), b"x").unwrap();
+    let m = organize::Move {
+        src: "3D/FBX/thing.fbx".into(),
+        dst: "3D/Elsewhere".into(),
+        kind: "model".into(),
+        files: vec!["3D/FBX/thing.fbx".into(), "../outside.txt".into()],
+        ..Default::default()
+    };
+    organize::apply(&root, &data, &[m], &[], "test", "test").unwrap();
+    assert!(t.path().join("outside.txt").exists());
+    assert!(root.join("3D/Elsewhere/thing.fbx").exists());
+
+    for _ in 0..3 {
+        organize::undo(&root, &data, None, "test").unwrap();
+    }
+    assert_eq!(tree(&root), before);
+}

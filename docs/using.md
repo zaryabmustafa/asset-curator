@@ -36,7 +36,19 @@ The **Categories** tree in the sidebar lists top-level categories with their ass
 subcategories. Items in the inbox and in `_Needs Review` are not counted.
 
 Categories are the library's folders. A folder counts as one asset when it has an `Info` image, Unity project
-files (an `Assets` folder or `.meta` files), or no subfolders. The exception is a folder with no subfolders that
+files (an `Assets` folder or `.meta` files), or no subfolders. A 3D model download also counts as one asset: a
+folder whose subfolders are all model parts (`source`, `textures`, `maps`, `materials`, `fbx`, `obj`, `blend`,
+`renders` and the like) and that holds a model file, either beside those parts or inside two or more of them. So
+`Robot/source/robot.fbx` with `Robot/textures/` is one asset, `Robot`. A category holding a single part folder
+(`Models/FBX/`) stays a category.
+
+A pack stays one asset; single models are assets of their own. A model file loose in a category, the inbox or
+`_Needs Review` is one asset together with the files named after it: `car.fbx` takes `car.obj`, `car.mtl` and
+`car_albedo.png` along. So is each model in a dump folder: a folder without subfolders named `FBX`, `OBJ`, `glTF`,
+`GLB`, `Blend`, `DAE`, `STL`, `USDZ`, `Models`, `Model`, `Meshes`, `Mesh` or `New folder` that holds only models
+and their sidecars. Any other folder of models (`Car Pack/` with `car1.fbx` and `car2.fbx`) is one pack.
+
+The exception for packages is a folder with no subfolders that
 holds two or more packages and no images, like a dump folder: it is a category, and each package in it is an
 asset. Loose packages in any category folder are assets of their own. Folders named `_Duplicates`, `#recycle`,
 `@eaDir` and `.Recycle.Bin` are skipped, and so are hidden folders (names starting with `.`, like Syncthing's
@@ -130,8 +142,8 @@ Admins get a **Settings** page with four parts:
 
 ## 3D preview
 
-Click **View** or **View in 3D** on a model file. Curator opens `.fbx`, `.obj`, `.gltf`, `.glb` and `.dae`, loose
-or inside a `.unitypackage` or `.zip`.
+Click **View** or **View in 3D** on a model file. Curator opens `.fbx`, `.obj`, `.gltf`, `.glb`, `.dae`, `.stl`,
+`.ply` and `.usdz`, loose or inside a `.unitypackage` or `.zip`.
 
 - Drag to orbit, scroll to zoom, right-drag to pan. **Turntable** spins the model; **Wireframe** shows the mesh.
 - The header shows meshes, triangles, animations and textured materials. The first animation plays.

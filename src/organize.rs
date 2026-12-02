@@ -46,6 +46,235 @@ const KIND_CATS: &[(&str, &str, f64)] = &[
     ("material", "2D/Textures & Materials", 0.2),
 ];
 
+/// The store's own 3D subcategories, so models that aren't from the store sit beside store packages of their kind.
+/// The first row with a word in the name wins: scenes first ("Zombie Town" is a town), then specific before general.
+/// ponytail: keyword match on names; a model nothing matches stays in plain 3D.
+const MODEL_CATS: &[(&str, &[&str])] = &[
+    (
+        "Environments/Urban",
+        &[
+            "city",
+            "town",
+            "village",
+            "street",
+            "building",
+            "house",
+            "hospital",
+            "shop",
+            "station",
+            "parking",
+            "apartment",
+            "downtown",
+        ],
+    ),
+    (
+        "Environments/Industrial",
+        &["factory", "warehouse", "refinery", "industrial"],
+    ),
+    ("Environments/Dungeons", &["dungeon", "cave", "crypt", "catacomb"]),
+    ("Environments/Historic", &["castle", "ruins", "temple"]),
+    (
+        "Environments/Landscapes",
+        &["terrain", "landscape", "island", "desert", "canyon", "environment"],
+    ),
+    (
+        "Vehicles/Space",
+        &["spaceship", "spacecraft", "starship", "ufo", "rocket"],
+    ),
+    (
+        "Vehicles/Air",
+        &["plane", "airplane", "aircraft", "jet", "helicopter", "drone"],
+    ),
+    ("Vehicles/Sea", &["boat", "ship", "yacht", "submarine", "sailboat"]),
+    (
+        "Vehicles/Land",
+        &[
+            "car",
+            "truck",
+            "vehicle",
+            "bus",
+            "tank",
+            "bike",
+            "motorcycle",
+            "motorbike",
+            "train",
+            "van",
+            "jeep",
+            "tractor",
+            "forklift",
+            "lifter",
+            "crane",
+            "roller",
+            "taxi",
+        ],
+    ),
+    ("Characters/Robots", &["robot", "mech", "droid", "android", "cyborg"]),
+    (
+        "Characters/Creatures",
+        &[
+            "monster", "creature", "dragon", "zombie", "orc", "goblin", "demon", "skeleton", "alien", "troll", "ogre",
+            "dinosaur", "dino", "trex", "spider", "golem", "wyvern", "hydra", "beast", "mummy", "gargoyle", "minotaur",
+            "griffon", "worm", "scorpion", "undead", "vampire", "werewolf",
+        ],
+    ),
+    (
+        "Characters/Animals",
+        &[
+            "animal", "dog", "cat", "horse", "wolf", "bird", "fish", "deer", "bear", "cow", "pig", "chicken", "fox",
+            "rabbit", "lion", "tiger", "shark", "sheep", "donkey", "zebra", "rat", "goat", "elephant", "monkey",
+            "duck", "crab",
+        ],
+    ),
+    (
+        "Characters/Humanoids",
+        &[
+            "character",
+            "human",
+            "man",
+            "woman",
+            "girl",
+            "boy",
+            "soldier",
+            "knight",
+            "warrior",
+            "npc",
+            "hero",
+            "villager",
+            "person",
+            "people",
+            "ninja",
+            "wizard",
+            "mage",
+            "pirate",
+            "police",
+            "firefighter",
+            "fighter",
+            "teen",
+            "kid",
+            "witch",
+            "elf",
+            "dwarf",
+        ],
+    ),
+    ("Vegetation/Trees", &["tree", "pine", "oak", "palm", "birch"]),
+    (
+        "Vegetation/Plants",
+        &[
+            "plant",
+            "bush",
+            "grass",
+            "fern",
+            "shrub",
+            "cactus",
+            "flower",
+            "foliage",
+            "vegetation",
+        ],
+    ),
+    (
+        "Props/Guns",
+        &[
+            "gun", "rifle", "pistol", "shotgun", "sniper", "firearm", "smg", "revolver", "arsenal",
+        ],
+    ),
+    (
+        "Props/Weapons",
+        &[
+            "weapon", "sword", "axe", "knife", "bow", "blade", "shield", "spear", "katana", "mace", "dagger",
+        ],
+    ),
+    (
+        "Props/Furniture",
+        &[
+            "chair",
+            "table",
+            "sofa",
+            "bed",
+            "desk",
+            "cabinet",
+            "shelf",
+            "furniture",
+            "couch",
+            "wardrobe",
+        ],
+    ),
+    ("Environments/Sci-Fi", &["scifi"]),
+    ("Environments/Landscapes", &["rock", "cliff"]),
+];
+
+/// Lowercase words of a name: "MuscleCars3D_sci-fi" -> muscle, cars, 3, d, scifi.
+fn words(name: &str) -> Vec<String> {
+    let mut spaced = String::new();
+    let mut prev = ' ';
+    for c in name.chars() {
+        let edge = (prev.is_lowercase() && c.is_uppercase()) || (prev.is_alphabetic() != c.is_alphabetic());
+        if edge {
+            spaced.push(' ');
+        }
+        spaced.push(c);
+        prev = c;
+    }
+    let mut out: Vec<String> = Vec::new();
+    for w in spaced
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+    {
+        match out.last_mut() {
+            Some(l) if l == "sci" && w == "fi" => *l = "scifi".into(), // "Sci-Fi", "SciFi"
+            _ => out.push(w.into()),
+        }
+    }
+    out
+}
+
+/// The 3D subcategory a name points to, as in MODEL_CATS ("Cars" counts as "car", "Heroes" as "hero").
+fn name_category(name: &str) -> Option<&'static str> {
+    let ws = words(name);
+    let hit = |k: &&str| {
+        ws.iter()
+            .any(|w| w == k || w.strip_suffix("es") == Some(k) || w.strip_suffix('s') == Some(k))
+    };
+    MODEL_CATS.iter().find(|(_, ks)| ks.iter().any(hit)).map(|c| c.0)
+}
+
+/// Where in 3D an item goes, from its own name, then its folders (nearest first), then what most of its model
+/// files are called. None: nothing says.
+pub fn model_category(a: &Found) -> Option<Vec<String>> {
+    let mut parts: Vec<&str> = a.path.split('/').collect();
+    let own = if a.kind == "folder" {
+        parts.pop()
+    } else {
+        parts.pop().map(|_| a.name.as_str())
+    };
+    let by_name = own.into_iter().chain(parts.into_iter().rev()).find_map(name_category);
+    let by_files = || {
+        let models: Vec<&String> = a
+            .loose
+            .iter()
+            .map(|l| &l.path)
+            .filter(|p| kind_of(p) == "model")
+            .collect();
+        let mut votes: BTreeMap<&str, usize> = BTreeMap::new();
+        let stem = |p: &String| {
+            Path::new(p)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        for c in models.iter().filter_map(|m| name_category(&stem(m))) {
+            *votes.entry(c).or_default() += 1;
+        }
+        votes
+            .into_iter()
+            .max_by_key(|v| v.1)
+            .filter(|v| v.1 * 2 > models.len())
+            .map(|v| v.0)
+    };
+    let sub = by_name.or_else(by_files)?;
+    Some(std::iter::once("3D").chain(sub.split('/')).map(String::from).collect())
+}
+
 /// Folder-name safe on Windows/SMB.
 pub fn safe(name: &str) -> String {
     let s: String = name
@@ -370,7 +599,7 @@ pub fn content_category(
     Some(best.split('/').map(String::from).collect())
 }
 
-/// kind: "folder" / "package" move an asset into dst (a folder); "file" renames src to dst in place.
+/// kind: "folder" / "package" / "model" move an asset into dst (a folder); "file" renames src to dst in place.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Move {
     pub src: String,
@@ -380,6 +609,9 @@ pub struct Move {
     pub publisher: String,
     /// package kind: new filename (its version corrected) when it lands in dst
     pub rename: Option<String>,
+    /// model kind: the model and its sidecars, moved together
+    #[serde(default)]
+    pub files: Vec<String>,
 }
 
 /// Does `v` appear in `stem` as a whole version (not part of a longer number like 1.2 inside 1.2.3)?
@@ -488,10 +720,30 @@ pub fn plan(
                     main.and_then(|m| ids[m]["title"].as_str())
                         .map_or(a.name.clone(), String::from),
                 ),
-                None => {
-                    if a.category.first().is_some_and(|c| STORE_TOPS.contains(&c.as_str())) {
-                        continue; // already sorted earlier
+                None if a.category.first().is_some_and(|c| STORE_TOPS.contains(&c.as_str())) => {
+                    // already sorted earlier; only a model left loose in 3D itself or in a dump like 3D/FBX moves on,
+                    // to its 3D subcategory
+                    let loose_in_3d = a.category[0] == "3D"
+                        && a.category[1..]
+                            .iter()
+                            .all(|c| DUMP_NAMES.contains(&c.to_lowercase().as_str()))
+                        && ids.is_empty();
+                    let looks_3d = || {
+                        let loose: Vec<String> = a.loose.iter().map(|l| l.path.clone()).collect();
+                        content_category(root, db, &pkgs, &loose, false).is_some_and(|c| c == ["3D"])
+                    };
+                    match model_category(&a).filter(|_| loose_in_3d && looks_3d()) {
+                        Some(c) => {
+                            notes.push(Note {
+                                path: a.path.clone(),
+                                why: "a model left loose in 3D, sorted by its name".into(),
+                            });
+                            (c, a.name.clone())
+                        }
+                        None => continue,
                     }
+                }
+                None => {
                     let parts: Vec<&str> = a.path.split('/').collect(); // own name counts: a whole old folder can be one asset
                     let mapped = folder_category(&fmap, &parts);
                     if mapped == Some(None) {
@@ -541,9 +793,14 @@ pub fn plan(
                             online,
                         ) {
                             Some(c) => {
+                                // a 3D item goes on to the subcategory its name points to
+                                let (c, how) = match model_category(&a).filter(|_| c == ["3D"]) {
+                                    Some(m) => (m, "sorted by its name"),
+                                    None => (c, "sorted by contents"),
+                                };
                                 notes.push(Note {
                                     path: a.path.clone(),
-                                    why: format!("{why}, sorted by contents"),
+                                    why: format!("{why}, {how}"),
                                 });
                                 c
                             }
@@ -608,6 +865,11 @@ pub fn plan(
                 .unwrap_or("")
                 .into(),
             rename,
+            files: if a.kind == "model" {
+                a.loose.iter().map(|l| l.path.clone()).collect()
+            } else {
+                vec![]
+            },
         });
     }
     (moves, notes)
@@ -1090,10 +1352,16 @@ pub fn apply(
                 return mv(&mut log, &run, trigger, by, root, &src, &dst);
             }
             // merge into the existing folder (another version of the same product)
-            let items: Vec<PathBuf> = if m.kind == "package" {
-                vec![src.clone()]
-            } else {
-                fs::read_dir(&src)?.flatten().map(|e| e.path()).collect()
+            let items: Vec<PathBuf> = match m.kind.as_str() {
+                "package" => vec![src.clone()],
+                // plan.json is read back from disk: keep its paths inside the library
+                "model" => m
+                    .files
+                    .iter()
+                    .filter_map(|f| crate::server::under(root, f))
+                    .filter(|p| p.is_file())
+                    .collect(),
+                _ => fs::read_dir(&src)?.flatten().map(|e| e.path()).collect(),
             };
             for it in items {
                 let mut target = dst.join(m.rename.clone().unwrap_or_else(|| fname(&it)));

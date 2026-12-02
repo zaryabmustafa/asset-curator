@@ -1084,11 +1084,30 @@ async fn file_to(State(a): S, Extension(me): Extension<User>, Json(items): Json<
             .chain([organize::safe(&name)])
             .collect::<Vec<_>>()
             .join("/");
-        let kind = if src.is_dir() { "folder" } else { "package" };
+        // a single model takes the files named after it along
+        let files = core::model_groups(
+            &std::fs::read_dir(src.parent().unwrap_or(&a.cfg.root))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file())
+                .collect::<Vec<_>>(),
+        )
+        .into_iter()
+        .find(|g| g.contains(&src))
+        .filter(|_| src.is_file())
+        .map(|g| g.iter().map(|f| rel(f, &a.cfg.root)).collect::<Vec<_>>());
+        let kind = match (&files, src.is_dir()) {
+            (_, true) => "folder",
+            (Some(_), _) => "model",
+            _ => "package",
+        };
         moves.push(Move {
             src: b.path,
             dst,
             kind: kind.into(),
+            files: files.unwrap_or_default(),
             ..Default::default()
         });
     }

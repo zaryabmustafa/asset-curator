@@ -23,8 +23,8 @@ small binary with the web UI built in; run it directly or in Docker.
 - **Detail panel.** Covers, metadata, every version on disk, a filterable file list, audio preview, *Copy path*
   for *Assets › Import Package*, and a download button.
 - **Update check.** Lists assets with a newer version on the Asset Store than the one you have.
-- **3D preview.** Orbit `.fbx`, `.obj`, `.gltf`/`.glb` and `.dae` models, loose or inside a package, with their
-  Unity materials and textures applied where Curator can find them.
+- **3D preview.** Orbit `.fbx`, `.obj`, `.gltf`/`.glb`, `.dae`, `.stl`, `.ply` and `.usdz` models, loose or inside
+  a package, with their Unity materials and textures applied where Curator can find them.
 - **Sorted into Asset Store categories.** Store packages go to `<store category>/<store title>/`; versions of the
   same product merge into one folder.
 - **Inbox.** Drop packages into `_Unsorted/`; Curator files them every minute (with `--watch`) or on one click.
