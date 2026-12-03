@@ -4,8 +4,9 @@
 
   /** src: URL of the model; pkg: the package it came from (textures are looked up there by file name).
    *  textures: for a loose model, its asset's files by lowercase name -> URL. inline: drawn in the page, not a dialog;
-   *  onexpand opens the full-screen one. */
-  let { src, name, pkg = null, path = '', textures = null, inline = false, onclose, onexpand } = $props()
+   *  onexpand opens the full-screen one. onshot: called once with a JPEG of the opening view when the model and
+   *  its textures are in (null if it can't be shown), for a card image. */
+  let { src, name, pkg = null, path = '', textures = null, inline = false, onclose, onexpand, onshot } = $props()
 
   let dialog, canvas, wrap
   let status = $state('loading') // loading | ready | error
@@ -174,10 +175,18 @@
         }
         tick()
         status = 'ready'
+        if (onshot) {
+          const home = camera.clone() // the opening view: the turntable moves the camera meanwhile
+          await Promise.race([settled, new Promise((r) => setTimeout(r, 4000))])
+          if (closed) return
+          renderer.render(scene, home)
+          canvas.toBlob((b) => onshot(b), 'image/jpeg', 0.85) // copies the frame just drawn
+        }
       } catch (e) {
         const v = /FileVersion: (\d+)/.exec(e?.message || '')
         err = v ? `It's an FBX ${v[1] / 1000} file; the viewer reads FBX 7 (2011) and newer. Unity still opens it.` : e?.message || String(e)
         status = 'error'
+        onshot?.(null)
       }
     })()
     return () => {
@@ -186,6 +195,7 @@
       observer?.disconnect()
       controls?.dispose()
       renderer?.dispose()
+      renderer?.forceContextLoss() // browsers keep only a few WebGL contexts: give this one back now
     }
   })
 </script>

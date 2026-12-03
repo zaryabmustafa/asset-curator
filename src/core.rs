@@ -52,6 +52,9 @@ const MODEL_PARTS: &[&str] = &[
     "meshes",
     "__macosx",
 ];
+/// Model formats the 3D viewer opens (ui/src/lib.js `isModel`): the ones a card image can be rendered from.
+const VIEWABLE: &[&str] = &["fbx", "obj", "gltf", "glb", "dae", "stl", "ply", "usdz"];
+
 /// Folders that hold loose models rather than one pack (`3D/FBX/`, `New folder/`): their models are sorted one by one.
 pub const DUMP_NAMES: &[&str] = &[
     "fbx",
@@ -912,6 +915,9 @@ pub struct Asset {
     /// 3D model files in it, loose or inside its packages.
     #[serde(default)]
     pub models: usize,
+    /// Its biggest model the viewer opens, as `render_key`: a card image rendered from it is kept under this key.
+    #[serde(default)]
+    pub render: Option<String>,
 }
 
 /// A connection to an index whose schema already exists (open_db made it at startup); cheap enough per request.
@@ -935,7 +941,8 @@ pub fn open_db(data: &Path) -> Result<Connection> {
         create table if not exists loose(asset text, path text, size int);
         create index if not exists loose_asset on loose(asset);
         create table if not exists store_cats(id text primary key, cat text, image text, checked real);
-        create table if not exists state(key text primary key, value text);",
+        create table if not exists state(key text primary key, value text);
+        create table if not exists renders(key text primary key, img blob, at real);",
     )?;
     let _ = db.execute("alter table store_cats add column latest text", []); // added later; fails once it exists
 
@@ -1310,17 +1317,54 @@ fn put_asset(t: &Connection, f: &Found) -> Result<()> {
         }),
     };
     let latest = latest_for(t, &packages);
-    let in_pkg = MODEL_EXT
-        .iter()
-        .map(|e| format!("lower(path) like '%.{e}'"))
-        .collect::<Vec<_>>()
-        .join(" or ");
-    let mut count = t.prepare_cached(&format!("select count(*) from files where pkg=? and ({in_pkg})"))?;
+    let like = |exts: &[&str]| {
+        exts.iter()
+            .map(|e| format!("lower(path) like '%.{e}'"))
+            .collect::<Vec<_>>()
+            .join(" or ")
+    };
+    let mut count = t.prepare_cached(&format!(
+        "select count(*) from files where pkg=? and ({})",
+        like(MODEL_EXT)
+    ))?;
     let models = f.loose.iter().filter(|l| kind_of(&l.path) == "model").count()
         + packages
             .iter()
             .map(|p| count.query_row([&p.path], |r| r.get::<_, usize>(0)).unwrap_or(0))
             .sum::<usize>();
+    // its biggest model the viewer opens: a card image rendered from it in the browser is kept under its key
+    let mut biggest = t.prepare_cached(&format!(
+        "select path,size from files where pkg=? and ({}) order by size desc limit 1",
+        like(VIEWABLE)
+    ))?;
+    let render = f
+        .loose
+        .iter()
+        .filter(|l| VIEWABLE.contains(&ext(&l.path).as_str()))
+        .map(|l| (l.path.clone(), l.size))
+        .chain(packages.iter().filter_map(|p| {
+            biggest
+                .query_row([&p.path], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?)))
+                .ok()
+        }))
+        .max_by_key(|m| m.1)
+        .map(|(p, size)| render_key(&fname(Path::new(&p)), size));
+    // no picture of its own: that render, else the preview Blender keeps in a loose .blend
+    let thumb = thumb
+        .or_else(|| {
+            let key = render.as_ref()?;
+            let at: f64 = t
+                .query_row("select at from renders where key=?", [key], |r| r.get(0))
+                .ok()?;
+            Some(format!("/render/{key}?v={}", at as u64))
+        })
+        .or_else(|| {
+            f.loose
+                .iter()
+                .filter(|l| ext(&l.path) == "blend")
+                .max_by_key(|l| l.size)
+                .map(|l| format!("/blendthumb/{}?v={}", url_path(&l.path), (l.mtime * 1000.0) as u64))
+        });
     let a = Asset {
         id: f.id.clone(),
         kind: f.kind.into(),
@@ -1341,6 +1385,7 @@ fn put_asset(t: &Connection, f: &Found) -> Result<()> {
         thumb,
         latest,
         models,
+        render,
         packages,
     };
     t.execute(
@@ -1352,6 +1397,99 @@ fn put_asset(t: &Connection, f: &Found) -> Result<()> {
         ins.execute(params![a.id, l.path, l.size])?;
     }
     Ok(())
+}
+
+/// Where a card image rendered from a model is kept: by the model's file name and size, so it follows the model
+/// when it moves. ponytail: renders of models since deleted stay in the table; prune if it ever grows large
+pub fn render_key(name: &str, size: u64) -> String {
+    digest(&format!("{}|{size}", name.to_lowercase()))
+}
+
+/// Keep a card image the browser rendered from an asset's main model (`name`, `size`), and put it on the asset's
+/// card if it has no picture of its own. Returns the card image URL.
+pub fn save_render(db: &Connection, id: &str, name: &str, size: u64, image: &[u8]) -> Result<Option<String>> {
+    let j: String = db.query_row("select json from assets where id=?", [id], |r| r.get(0))?;
+    let mut a: Asset = serde_json::from_str(&j)?;
+    let key = render_key(name, size);
+    anyhow::ensure!(
+        a.render.as_deref() == Some(key.as_str()),
+        "{name} isn't the model this asset's card image comes from"
+    );
+    let img = thumb(image)?; // decoded first, so only an image is kept, and at grid size
+    let at = now_ms();
+    db.execute(
+        "insert or replace into renders values(?,?,?)",
+        params![key, img, at as f64],
+    )?;
+    if a.thumb
+        .as_deref()
+        .is_none_or(|t| t.starts_with("/render/") || t.starts_with("/blendthumb/"))
+    {
+        a.thumb = Some(format!("/render/{key}?v={at}"));
+        db.execute(
+            "update assets set json=? where id=?",
+            params![serde_json::to_string(&a)?, id],
+        )?;
+    }
+    Ok(a.thumb)
+}
+
+/// The preview Blender keeps in a .blend (its TEST block) as PNG, from plain or gzip-compressed files. None: no
+/// preview. ponytail: zstd-compressed files and Blender 5's longer header aren't read (None)
+pub fn blend_thumb(path: &Path) -> Result<Option<Vec<u8>>> {
+    use std::io::BufRead;
+    let mut f = BufReader::new(File::open(path)?);
+    let gz = f.fill_buf()?.starts_with(&[0x1f, 0x8b]);
+    let mut r: Box<dyn Read> = if gz {
+        Box::new(flate2::bufread::GzDecoder::new(f))
+    } else {
+        Box::new(f)
+    };
+    let mut head = [0u8; 12];
+    r.read_exact(&mut head)?;
+    let ptr = match (&head[..7], head[7]) {
+        (b"BLENDER", b'_') => 4,
+        (b"BLENDER", b'-') => 8,
+        _ => return Ok(None),
+    };
+    let little = head[8] == b'v';
+    let int = |b: &[u8]| {
+        let a = [b[0], b[1], b[2], b[3]];
+        if little {
+            i32::from_le_bytes(a)
+        } else {
+            i32::from_be_bytes(a)
+        }
+    };
+    let mut block = vec![0u8; 16 + ptr]; // code, length, old pointer, SDNA index, count
+    for _ in 0..64 {
+        r.read_exact(&mut block)?;
+        let len = int(&block[4..8]);
+        match &block[..4] {
+            b"TEST" => {
+                let mut wh = [0u8; 8];
+                r.read_exact(&mut wh)?;
+                let (w, h) = (int(&wh[..4]), int(&wh[4..]));
+                anyhow::ensure!(
+                    (1..=1024).contains(&w) && (1..=1024).contains(&h),
+                    "odd preview size {w}x{h}"
+                );
+                let mut px = vec![0u8; (w * h * 4) as usize];
+                r.read_exact(&mut px)?;
+                let img = image::RgbaImage::from_raw(w as u32, h as u32, px).expect("sized above");
+                let img = image::imageops::flip_vertical(&img); // stored bottom row first
+                let mut out = std::io::Cursor::new(Vec::new());
+                img.write_to(&mut out, image::ImageFormat::Png)?;
+                return Ok(Some(out.into_inner()));
+            }
+            b"ENDB" => return Ok(None),
+            _ => {
+                anyhow::ensure!(len >= 0, "not a .blend block");
+                std::io::copy(&mut r.by_ref().take(len as u64), &mut std::io::sink())?;
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The store's newest version vs. the newest package here, compared by the store's version ids (they only grow),

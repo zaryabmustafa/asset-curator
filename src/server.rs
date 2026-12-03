@@ -126,6 +126,7 @@ pub fn run(cfg: Config, host: &str, port: u16) -> Result<()> {
         .route("/api/inbox/apply", post(inbox_apply))
         .route("/api/file", post(file_to))
         .route("/api/asset/{id}/recheck", post(asset_recheck))
+        .route("/api/asset/{id}/render", post(asset_render))
         .route_layer(middleware::from_fn_with_state(
             app.clone(),
             |State(a): S, r: Request, n: Next| gate(a, r, n, Role::Editor),
@@ -147,6 +148,8 @@ pub fn run(cfg: Config, host: &str, port: u16) -> Result<()> {
         .route("/api/log", get(log))
         .route("/prev/{id}", get(preview))
         .route("/thumb/{*path}", get(thumb))
+        .route("/render/{key}", get(render))
+        .route("/blendthumb/{*path}", get(blend_thumb))
         .route("/api/extract", get(extract_file))
         .route("/api/materials", get(materials))
         .route_layer(middleware::from_fn_with_state(app.clone(), need_viewer));
@@ -947,6 +950,56 @@ async fn preview(State(a): S, P(id): P<i64>) -> Result<Response, E> {
         .into_response())
 }
 
+#[derive(Deserialize)]
+struct RenderQ {
+    name: String,
+    size: u64,
+}
+
+/// A card image the browser rendered from the asset's main model (the image is the body), kept in the index.
+async fn asset_render(State(a): S, P(id): P<String>, Query(q): Query<RenderQ>, body: axum::body::Bytes) -> R {
+    let thumb = blocking(move || core::save_render(&db(&a)?, &id, &q.name, q.size, &body)).await?;
+    Ok(Json(json!({ "thumb": thumb })))
+}
+
+/// An image response, PNG or JPEG by its first bytes, kept by browsers for good (its URL changes with it).
+fn image_response(b: Vec<u8>) -> Response {
+    let kind = if b.starts_with(b"\x89PNG") {
+        "image/png"
+    } else {
+        "image/jpeg"
+    };
+    (
+        [
+            (header::CONTENT_TYPE, kind),
+            (header::CACHE_CONTROL, "private, max-age=31536000, immutable"),
+        ],
+        b,
+    )
+        .into_response()
+}
+
+async fn render(State(a): S, P(key): P<String>) -> Result<Response, E> {
+    let img: Vec<u8> =
+        blocking(move || Ok(db(&a)?.query_row("select img from renders where key=?", [key], |r| r.get(0))?)).await?;
+    Ok(image_response(img))
+}
+
+/// The preview Blender keeps in a library .blend, as PNG, cached in data/thumbs like grid thumbnails.
+async fn blend_thumb(State(a): S, P(rel): P<String>) -> Result<Response, E> {
+    let png = blocking(move || {
+        let full = under(&a.cfg.root, &rel).ok_or_else(|| anyhow::anyhow!("no such item: {rel}"))?;
+        let m = std::fs::metadata(&full)?;
+        anyhow::ensure!(m.is_file() && ext(&rel) == "blend", "not a .blend: {rel}");
+        let key = digest(&format!("blend|{rel}|{}|{:?}", m.len(), m.modified()?));
+        cached(&a.cfg.data.join("thumbs").join(key), || {
+            core::blend_thumb(&full)?.ok_or_else(|| anyhow::anyhow!("{rel} has no preview"))
+        })
+    })
+    .await?;
+    Ok(image_response(png))
+}
+
 /// A grid-sized copy of a library image, made on first request and kept in data/thumbs (keyed by path, size and
 /// time, so a changed image gets a new one). GIF, WebP and images it can't read are served as they are from /lib.
 // ponytail: old copies stay in data/thumbs after an image changes; a cleanup pass if that folder ever matters
@@ -968,21 +1021,7 @@ async fn thumb(State(a): S, P(rel): P<String>) -> Result<Response, E> {
     })
     .await?;
     Ok(match small {
-        Some(b) => (
-            [
-                (
-                    header::CONTENT_TYPE,
-                    if b.starts_with(b"\x89PNG") {
-                        "image/png"
-                    } else {
-                        "image/jpeg"
-                    },
-                ),
-                (header::CACHE_CONTROL, "private, max-age=31536000, immutable"),
-            ],
-            b,
-        )
-            .into_response(),
+        Some(b) => image_response(b),
         None => axum::response::Redirect::temporary(&format!("/lib/{}", url_path(&rel))).into_response(),
     })
 }
