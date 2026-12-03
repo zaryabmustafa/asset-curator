@@ -177,7 +177,7 @@ in the data folder. Then:
 - A loose model's textures are looked up by file name among its asset's own files, wherever the model says they
   are (often a path on the author's machine). PNG, JPEG, TGA, BMP and GIF work; loose TIFF and PSD textures don't.
   Unity materials are read only from `.unitypackage` files.
-- `.blend`, `.max`, `.ma`/`.mb` and `.3ds` are listed as models but can't be previewed.
+- `.blend`, `.max`, `.ma`/`.mb`, `.3ds` and MikuMikuDance `.pmx`/`.pmd` are listed as models but can't be previewed.
 
 ## Theme
 

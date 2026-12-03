@@ -76,7 +76,7 @@ opened in the viewer.
 ## A model can't be shown in 3D
 
 - **"It's an FBX 6.1 file"** (or similar): the viewer reads FBX 7 (2011) and newer. Unity still imports the file.
-- `.blend`, `.max`, `.ma`, `.mb` and `.3ds` are listed as models but can't be previewed.
+- `.blend`, `.max`, `.ma`, `.mb`, `.3ds` and MikuMikuDance `.pmx`/`.pmd` are listed as models but can't be previewed.
 - A model that loads grey or untextured: Curator found no texture or material for it. Materials are read only
   from `.unitypackage` files; loose models get only the textures their own file names. Shading is approximate in
   any case. See [3D preview](using.md#3d-preview).

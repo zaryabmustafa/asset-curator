@@ -35,6 +35,7 @@ const STORE_TOPS: &[&str] = &[
 const WEEK_MS: f64 = 7.0 * 86_400_000.0; // versions change, so store pages are re-read weekly
 const RESCAN_S: u64 = 86_400; // watch re-indexes at least daily
                               // ponytail: coarse majority vote on file kinds for unknown items; textures count little since every pack has them
+                              // (a model wears a dozen maps and materials, so it takes 25 of them to outvote one model)
 const KIND_CATS: &[(&str, &str, f64)] = &[
     ("audio", "Audio", 1.0),
     ("shader", "VFX/Shaders", 1.0),
@@ -42,8 +43,8 @@ const KIND_CATS: &[(&str, &str, f64)] = &[
     ("model", "3D", 1.0),
     ("prefab", "3D", 1.0),
     ("script", "Tools/Utilities", 1.0),
-    ("texture", "2D/Textures & Materials", 0.2),
-    ("material", "2D/Textures & Materials", 0.2),
+    ("texture", "2D/Textures & Materials", 0.04),
+    ("material", "2D/Textures & Materials", 0.04),
 ];
 
 /// The store's own 3D subcategories, so models that aren't from the store sit beside store packages of their kind.
@@ -721,22 +722,34 @@ pub fn plan(
                         .map_or(a.name.clone(), String::from),
                 ),
                 None if a.category.first().is_some_and(|c| STORE_TOPS.contains(&c.as_str())) => {
-                    // already sorted earlier; only a model left loose in 3D itself or in a dump like 3D/FBX moves on,
-                    // to its 3D subcategory
+                    // already sorted earlier; only models move on: one left loose in 3D itself or in a dump like
+                    // 3D/FBX goes to its 3D subcategory, and one filed as textures (textures used to outvote
+                    // models) goes to 3D
                     let loose_in_3d = a.category[0] == "3D"
                         && a.category[1..]
                             .iter()
                             .all(|c| DUMP_NAMES.contains(&c.to_lowercase().as_str()))
                         && ids.is_empty();
+                    let in_textures = a.category == ["2D", "Textures & Materials"] && ids.is_empty();
                     let looks_3d = || {
                         let loose: Vec<String> = a.loose.iter().map(|l| l.path.clone()).collect();
                         content_category(root, db, &pkgs, &loose, false).is_some_and(|c| c == ["3D"])
                     };
-                    match model_category(&a).filter(|_| loose_in_3d && looks_3d()) {
+                    let to = if (loose_in_3d || in_textures) && looks_3d() {
+                        model_category(&a).or_else(|| in_textures.then(|| vec!["3D".into()]))
+                    } else {
+                        None
+                    };
+                    match to {
                         Some(c) => {
+                            let why = if in_textures {
+                                "models filed as textures, so it goes to 3D"
+                            } else {
+                                "a model left loose in 3D, sorted by its name"
+                            };
                             notes.push(Note {
                                 path: a.path.clone(),
-                                why: "a model left loose in 3D, sorted by its name".into(),
+                                why: why.into(),
                             });
                             (c, a.name.clone())
                         }

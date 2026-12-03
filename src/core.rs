@@ -14,7 +14,8 @@ pub const PKG_EXT: &[&str] = &["unitypackage", "zip", "rar", "7z"];
 pub const IMG_EXT: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
 /// 3D model formats (kind "model"); the 3D viewer opens the ones in ui/src/lib.js `isModel`.
 pub const MODEL_EXT: &[&str] = &[
-    "fbx", "obj", "gltf", "glb", "dae", "blend", "max", "ma", "mb", "3ds", "stl", "ply", "usdz", "usd", "c4d",
+    "fbx", "obj", "gltf", "glb", "dae", "blend", "max", "ma", "mb", "3ds", "stl", "ply", "usdz", "usd", "c4d", "pmx",
+    "pmd",
 ];
 /// Subfolders a downloaded 3D model is split into (`Robot/source/robot.fbx`, `Robot/textures/`): part of one asset.
 const MODEL_PARTS: &[&str] = &[
