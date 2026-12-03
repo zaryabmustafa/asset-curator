@@ -1267,6 +1267,40 @@ fn loose_model_folders_are_one_asset_and_file_as_3d() {
 }
 
 #[test]
+fn models_with_many_textures_file_as_3d() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    let mut files = vec!["_Unsorted/Burger truck/truck.fbx".to_string()]; // a model wearing its maps
+    files.extend((0..10).map(|i| format!("_Unsorted/Burger truck/Textures/t{i}.tga")));
+    files.extend((0..5).map(|i| format!("_Unsorted/Burger truck/Materials/m{i}.mat")));
+    files.extend((0..4).map(|i| format!("2D/Textures & Materials/Body/body{i}.fbx"))); // filed as textures earlier
+    files.extend((0..30).map(|i| format!("2D/Textures & Materials/Body/maps/b{i}.jpg")));
+    files.push("2D/Textures & Materials/Ground/preview.fbx".into()); // a texture pack with a preview mesh
+    files.extend((0..40).map(|i| format!("2D/Textures & Materials/Ground/g{i}.png")));
+    for f in &files {
+        touch(&root.join(f));
+    }
+    let before = tree(&root);
+    core::open_db(&data).unwrap();
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    organize::organize(&root, &data, "_Unsorted", false, true, 0.0, "test").unwrap();
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    organize::organize(&root, &data, "_Unsorted", true, true, 0.0, "test").unwrap();
+    let after = tree(&root);
+    for f in [
+        "3D/Vehicles/Land/Burger truck/truck.fbx",
+        "3D/Body/body0.fbx",
+        "2D/Textures & Materials/Ground/preview.fbx",
+    ] {
+        assert!(after.contains(&f.to_string()), "{f} in {after:#?}");
+    }
+    for _ in 0..2 {
+        organize::undo(&root, &data, None, "test").unwrap();
+    }
+    assert_eq!(tree(&root), before);
+}
+
+#[test]
 fn packs_stay_whole_and_single_models_sort_one_by_one() {
     let t = tempfile::tempdir().unwrap();
     let (root, data) = (t.path().join("lib"), t.path().join("data"));

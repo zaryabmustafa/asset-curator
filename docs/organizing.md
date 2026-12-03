@@ -158,9 +158,10 @@ in this order:
    | animation | `3D/Animations` | 1 |
    | model, prefab | `3D` | 1 each |
    | script | `Tools/Utilities` | 1 |
-   | texture, material | `2D/Textures & Materials` | 0.2 each |
+   | texture, material | `2D/Textures & Materials` | 0.05 each |
 
-   Textures count little because almost every pack has them.
+   Textures count little because almost every pack has them: a model wears a dozen maps and materials, so it
+   takes 20 of them to outvote one model.
 
    An item that comes out as plain `3D` goes on to the store's 3D subcategory its name points to, so it lands
    beside store packages of its kind: `PoliceCar.fbx` goes to `3D/Vehicles/Land/`, `Zombie Town` to
@@ -215,7 +216,9 @@ What a re-sort leaves alone: `_Duplicates/`, hidden folders (names starting with
 category that already sit under a store top-level folder (`2D`, `3D`, `Add-Ons`, `Audio`, `Decentralization`,
 `Essentials`, `Templates`, `Tools`, `VFX`) or in `_Needs Review`. One exception: models that aren't from the store
 and sit directly in `3D/` or in a dump folder there (`3D/FBX/`) move to the 3D subcategory their name points to;
-ones whose name matches nothing stay. Store packages are moved to their current
+ones whose name matches nothing stay. And items that aren't from the store, sit directly in
+`2D/Textures & Materials/` and are mostly models go to 3D (their subcategory, or plain `3D/`): textures used to
+count enough to outvote the models that wear them. Store packages are moved to their current
 category even if they were sorted before.
 
 From the command line, `organize --all` prints the plan and `--apply` plans and applies in one step:
