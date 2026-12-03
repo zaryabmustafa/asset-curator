@@ -35,7 +35,7 @@ const STORE_TOPS: &[&str] = &[
 const WEEK_MS: f64 = 7.0 * 86_400_000.0; // versions change, so store pages are re-read weekly
 const RESCAN_S: u64 = 86_400; // watch re-indexes at least daily
                               // ponytail: coarse majority vote on file kinds for unknown items; textures count little since every pack has them
-                              // (a model wears a dozen maps and materials, so it takes 20 of them to outvote one model)
+                              // (a model wears a dozen maps and materials, so it takes 25 of them to outvote one model)
 const KIND_CATS: &[(&str, &str, f64)] = &[
     ("audio", "Audio", 1.0),
     ("shader", "VFX/Shaders", 1.0),
@@ -43,8 +43,8 @@ const KIND_CATS: &[(&str, &str, f64)] = &[
     ("model", "3D", 1.0),
     ("prefab", "3D", 1.0),
     ("script", "Tools/Utilities", 1.0),
-    ("texture", "2D/Textures & Materials", 0.05),
-    ("material", "2D/Textures & Materials", 0.05),
+    ("texture", "2D/Textures & Materials", 0.04),
+    ("material", "2D/Textures & Materials", 0.04),
 ];
 
 /// The store's own 3D subcategories, so models that aren't from the store sit beside store packages of their kind.

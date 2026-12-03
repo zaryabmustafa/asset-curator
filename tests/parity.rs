@@ -1270,6 +1270,7 @@ fn loose_model_folders_are_one_asset_and_file_as_3d() {
 fn models_with_many_textures_file_as_3d() {
     let t = tempfile::tempdir().unwrap();
     let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    assert_eq!(core::kind_of("Miku.PMX"), "model"); // MikuMikuDance
     let mut files = vec!["_Unsorted/Burger truck/truck.fbx".to_string()]; // a model wearing its maps
     files.extend((0..10).map(|i| format!("_Unsorted/Burger truck/Textures/t{i}.tga")));
     files.extend((0..5).map(|i| format!("_Unsorted/Burger truck/Materials/m{i}.mat")));

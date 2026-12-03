@@ -158,10 +158,10 @@ in this order:
    | animation | `3D/Animations` | 1 |
    | model, prefab | `3D` | 1 each |
    | script | `Tools/Utilities` | 1 |
-   | texture, material | `2D/Textures & Materials` | 0.05 each |
+   | texture, material | `2D/Textures & Materials` | 0.04 each |
 
    Textures count little because almost every pack has them: a model wears a dozen maps and materials, so it
-   takes 20 of them to outvote one model.
+   takes 25 of them to outvote one model.
 
    An item that comes out as plain `3D` goes on to the store's 3D subcategory its name points to, so it lands
    beside store packages of its kind: `PoliceCar.fbx` goes to `3D/Vehicles/Land/`, `Zombie Town` to
