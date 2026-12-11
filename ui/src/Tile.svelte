@@ -1,7 +1,7 @@
 <script>
   import Icon from './Icon.svelte'
   import { size } from './lib.js'
-  let { asset, picked = false, dest = '', need = false, wait = false, onclick } = $props()
+  let { asset, picked = false, dest = '', need = false, wait = false, when = '', onclick } = $props()
   const indexing = $derived(asset.packages.some((p) => !p.nfiles && !p.error && p.path.endsWith('.unitypackage')))
   const broken = $derived(asset.packages.some((p) => p.error))
   // a newer upload under the same version name: the publisher re-uploaded it
@@ -24,12 +24,12 @@
     <b>{asset.name}</b>
     {#if asset.latest?.newer && !need}
       {#if reupload}
-        <span class="upd" title="Version {asset.latest.name} was uploaded again to the Asset Store">v{asset.version} · re-uploaded</span>
+        <span class="upd" title="Version {asset.latest.name} was uploaded again to the Asset Store">{when && when + ' · '}v{asset.version} · re-uploaded</span>
       {:else}
-        <span class="upd" title="Version {asset.latest.name} is on the Asset Store">v{asset.version} → {asset.latest.name}</span>
+        <span class="upd" title="Version {asset.latest.name} is on the Asset Store">{when && when + ' · '}v{asset.version} → {asset.latest.name}</span>
       {/if}
     {:else}
-      <span>{broken ? "can't read package" : need ? 'pick a category' : [asset.models && '3D', asset.version && 'v' + asset.version, size(asset.size)].filter(Boolean).join(' · ')}</span>
+      <span>{broken ? "can't read package" : need ? 'pick a category' : [when, asset.models && '3D', asset.version && 'v' + asset.version, size(asset.size)].filter(Boolean).join(' · ')}</span>
     {/if}
   </div>
   {#if picked}

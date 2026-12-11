@@ -3,7 +3,7 @@
   import Tile from './Tile.svelte'
   import EmptyState from './EmptyState.svelte'
   import ModelViewer from './ModelViewer.svelte'
-  import { get, send, href, size, inDir, sortAssets, fullPath, plural, isModel, modelSource } from './lib.js'
+  import { get, send, href, size, inDir, sortAssets, fullPath, plural, isModel, modelSource, addedAt, ago, day } from './lib.js'
   let { assets, summary, route, q, sort, selected, select, refresh, version, error, walking, rescan, clearSearch, can } = $props()
 
   const inboxName = $derived(summary?.inbox_name || '_Unsorted')
@@ -24,6 +24,20 @@
     .sort((x, y) => x[0].localeCompare(y[0])).map(([k, list]) => ({ key: k, list: sortAssets(list, sort), size: list.reduce((s, a) => s + a.size, 0) }))
   const strips = $derived(stripsOf(library))
   const models = $derived(stripsOf(library.filter((a) => a.models)))
+
+  // the newest arrivals by day; the rest of the library sorts by Recently added too
+  const NEWEST = 200
+  const recent = $derived.by(() => {
+    const today = new Date().setHours(0, 0, 0, 0) / 1000, day = 86400
+    const when = (t) => (t >= today ? 'Today' : t >= today - day ? 'Yesterday' : t >= today - 6 * day ? 'Last 7 days' : t >= today - 29 * day ? 'Last 30 days' : 'Earlier')
+    return [...Map.groupBy(sortAssets(library, 'new').slice(0, NEWEST), (a) => when(addedAt(a)))]
+  })
+  /** On a Recently added tile: "3 h ago" today, else the day it arrived ("3 Dec", with the year if not this one). */
+  const arrived = (a) => {
+    const d = new Date(addedAt(a) * 1000)
+    if (d.toDateString() === new Date().toDateString()) return ago(+d)
+    return d.getFullYear() === new Date().getFullYear() ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : day(d)
+  }
 
   // card images for model assets without a picture: each main model drawn off screen, one at a time (Editors)
   const unpictured = $derived(library.filter((a) => a.render && !a.thumb))
@@ -77,13 +91,13 @@
   }
 </script>
 
-{#snippet grid(list, title, sub, meta, link, lazy)}
+{#snippet grid(list, title, sub, meta, link, lazy, when)}
   <section class="strip" style={lazy ? null : 'content-visibility:visible'}>
     <div class="sh">
       <h2>{title}{#if sub}<span>&nbsp;/ {sub}</span>{/if}</h2><span class="meta">{meta}</span>
       {#if link}<div class="act"><a class="lnk" href={link[0]}>{link[1]}<Icon name="chev" size={14} /></a></div>{/if}
     </div>
-    <div class="band" class:all={!lazy}>{#each list as a (a.id)}<Tile asset={a} picked={a.id === selected} onclick={() => select(a.id)} />{/each}</div>
+    <div class="band" class:all={!lazy}>{#each list as a (a.id)}<Tile asset={a} picked={a.id === selected} when={when?.(a)} onclick={() => select(a.id)} />{/each}</div>
   </section>
 {/snippet}
 
@@ -158,6 +172,15 @@
       <p>Curator compares the version inside each package with the newest one on the Asset Store. Store pages are re-checked once a week during scans{checked ? '' : '; the first check runs after your packages are read'}.</p>
     </EmptyState>
   {/if}
+{:else if route.path === '/recent'}
+  {#each recent as [when, list] (when)}
+    {@render grid(list, when, '', `${plural(list.length, 'asset')} · ${size(list.reduce((s, a) => s + a.size, 0))}`, null, false, arrived)}
+  {:else}
+    <EmptyState title="Nothing filed yet">
+      <p>Assets show up here, newest first, once they leave the inbox.</p>
+    </EmptyState>
+  {/each}
+  {#if library.length > NEWEST}<p class="empty">The {NEWEST} newest are shown. The library sorted by Recently added has the rest.</p>{/if}
 {:else if route.path === '/models'}
   {#if can?.edit && (unpictured.length || batch)}
     <div class="inbox-empty">
