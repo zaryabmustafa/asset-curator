@@ -2,8 +2,8 @@
 //! Packages and files are only moved: exact duplicates go to _Duplicates/, every rename is logged in moves.log.
 //! The exceptions (docs/organizing.md, "What Curator changes on disk"): filing deletes an inbox item that is only
 //! older versions of store products the library holds newer (superseded); a store cover replaces the older Info
-//! images in an asset's folder (when turned on); delete_package and delete_older remove older versions an Admin
-//! asked to delete. Every deletion is logged in moves.log and can't be undone.
+//! images in an asset's folder (when turned on); delete_package and delete_older remove older versions, and
+//! delete_duplicates identical copies, an Admin asked to delete. Every deletion is logged in moves.log and can't be undone.
 use crate::core::*;
 use anyhow::Result;
 use rusqlite::{params, Connection};
@@ -1095,6 +1095,84 @@ pub fn delete_older(root: &Path, data: &Path, inbox: &str, paths: &[String], by:
                 );
             }
         }
+    }
+    Ok(n)
+}
+
+/// Whether two files have the same bytes (same length first, then read side by side).
+fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
+    use std::io::Read;
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut fa, mut fb) = (
+        io::BufReader::new(fs::File::open(a)?),
+        io::BufReader::new(fs::File::open(b)?),
+    );
+    let (mut ba, mut bb) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
+    loop {
+        let n = fa.read(&mut ba)?;
+        if n == 0 {
+            return Ok(true);
+        }
+        fb.read_exact(&mut bb[..n])?;
+        if ba[..n] != bb[..n] {
+            return Ok(false);
+        }
+    }
+}
+
+/// Delete, for good, the files among `paths` in _Duplicates/ that have a byte-for-byte copy in the library: a file
+/// the index knows with the same name and size, outside the inbox and _Duplicates. One without such a copy is
+/// kept. Each deletion is recorded in moves.log ("deleted", no run). Returns how many were deleted.
+pub fn delete_duplicates(root: &Path, data: &Path, inbox: &str, paths: &[String], by: &str) -> Result<usize> {
+    let dups: Vec<String> = paths.iter().filter(|p| in_dir(p, "_Duplicates")).cloned().collect();
+    let key = |p: &str, size: u64| (p.rsplit('/').next().unwrap_or(p).to_string(), size);
+    let mut want = HashMap::new();
+    for d in &dups {
+        if let Some(full) = crate::server::under(root, d).filter(|f| f.is_file()) {
+            want.insert(key(d, full.metadata()?.len()), Vec::<String>::new());
+        }
+    }
+    // ponytail: reads every indexed path once; fine for a library of a few hundred thousand files
+    let db = connect(data)?;
+    let mut st = db.prepare("select path,size from loose union all select path,size from packages")?;
+    for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+        let (p, size) = row?;
+        if let Some(v) = want.get_mut(&key(&p, size as u64)) {
+            if !in_dir(&p, inbox) && !in_dir(&p, "_Duplicates") {
+                v.push(p);
+            }
+        }
+    }
+    let mut log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data.join("moves.log"))?;
+    let mut n = 0;
+    for d in &dups {
+        let Some(full) = crate::server::under(root, d).filter(|f| f.is_file()) else {
+            continue;
+        };
+        let copy = want
+            .get(&key(d, full.metadata()?.len()))
+            .into_iter()
+            .flatten()
+            .find(|c| {
+                crate::server::under(root, c).is_some_and(|c| c.is_file() && same_bytes(&full, &c).unwrap_or(false))
+            });
+        let Some(copy) = copy else {
+            println!("  kept {d}: no identical copy in the library");
+            continue;
+        };
+        fs::remove_file(&full)?;
+        writeln!(
+            log,
+            "{}",
+            json!({"deleted": d, "at": now_ms(), "by": by, "why": format!("an exact copy of {copy}")})
+        )?;
+        n += 1;
+        prune_empty(root, full.parent().map(Path::to_path_buf).unwrap_or_default(), &[]);
     }
     Ok(n)
 }

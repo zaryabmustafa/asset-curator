@@ -70,6 +70,7 @@ curl -b jar 'http://localhost:8777/api/files?q=explosion%20wav'
 | `POST` | [`/api/asset/{id}/delete-package`](#post-apiassetiddelete-package) | Admin |
 | `GET` | [`/api/older`](#get-apiolder) | Admin |
 | `POST` | [`/api/older/delete`](#post-apiolderdelete) | Admin |
+| `POST` | [`/api/duplicates/delete`](#post-apiduplicatesdelete) | Admin |
 | `GET` | [`/api/users`](#get-apiusers) | Admin |
 | `POST` | [`/api/users`](#post-apiusers) | Admin |
 | `DELETE` | [`/api/users/{name}`](#delete-apiusersname) | Admin |
@@ -258,6 +259,13 @@ otherwise a category guessed from its contents, as a list such as `["Audio"]`, o
 ### `GET /api/duplicates`
 
 Files under `_Duplicates/`: `[{"path": "_Duplicates/_Unsorted/Foo.unitypackage", "size": 1234, "mtime": 1764570000.0}]`.
+
+### `POST /api/duplicates/delete`
+
+Body `{"paths": ["_Duplicates/_Unsorted/Foo.unitypackage"]}`: paths `GET /api/duplicates` listed. Deletes each one
+for good if the index knows a file with the same name and size outside the inbox and `_Duplicates/` with identical
+bytes; others are kept, as are paths outside `_Duplicates/`. Each deletion is recorded in `moves.log` with a
+`why` naming the copy. Job: `Deleting duplicates`; a scan follows.
 
 ### `GET /api/log`
 

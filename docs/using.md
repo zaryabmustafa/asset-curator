@@ -131,7 +131,11 @@ retry failed lookups (every scan does) or re-check every product under **Setting
 
 The Duplicates view lists the files in `_Duplicates/`. When Curator files an item into a folder that already has
 a file with the same name and the same size, it moves the new copy there instead of overwriting anything.
-Curator never deletes them; remove them yourself once you are sure.
+
+Admins can press **Delete duplicates** and confirm. Curator then compares each listed file byte for byte with a
+file of the same name and size in the library (outside the inbox) and deletes it, for good, only if they are
+identical. Files that differ or have no such copy stay in `_Duplicates/`. Each deletion is listed under *Deleted*
+in the Move log.
 
 ## Inbox, Needs review and Move log
 

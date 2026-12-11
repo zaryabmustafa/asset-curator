@@ -1768,3 +1768,45 @@ fn older_versions_already_here_are_deleted_on_request() {
     .unwrap();
     assert_eq!(tree(&root), ["Systems/FPS Engine/FPS Engine v1.3.2.unitypackage"]);
 }
+
+#[test]
+fn duplicates_are_deleted_only_when_identical_to_a_copy_in_the_library() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    let put = |rel: &str, bytes: &[u8]| {
+        let p = root.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, bytes).unwrap();
+    };
+    put("Models/Island/Info.png", b"same");
+    put("Models/Island/rock.fbx", b"rock");
+    put("Models/Island/moss.png", b"AAAA");
+    put("_Unsorted/Island/rock.fbx", b"rock"); // in the inbox: not a copy that counts
+    put("_Duplicates/_Unsorted/Island/Info.png", b"same");
+    put("_Duplicates/_Unsorted/Island/moss.png", b"BBBB"); // same name and size, other bytes
+    put("_Duplicates/_Unsorted/Lone/tree.fbx", b"tree"); // no copy at all
+    put("_Duplicates/_Unsorted/Rock/rock.fbx", b"rock");
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+
+    let all: Vec<String> = tree(&root)
+        .into_iter()
+        .filter(|p| p.starts_with("_Duplicates/"))
+        .collect();
+    let mut asked = all.clone();
+    asked.push("Models/Island/rock.fbx".into()); // outside _Duplicates: never touched
+    let n = organize::delete_duplicates(&root, &data, "_Unsorted", &asked, "test").unwrap();
+    assert_eq!(n, 2);
+    assert_eq!(
+        tree(&root),
+        [
+            "Models/Island/Info.png",
+            "Models/Island/moss.png",
+            "Models/Island/rock.fbx",
+            "_Duplicates/_Unsorted/Island/moss.png",
+            "_Duplicates/_Unsorted/Lone/tree.fbx",
+            "_Unsorted/Island/rock.fbx"
+        ]
+    );
+    let log = organize::read_log(&data);
+    assert_eq!(log.last().unwrap()["why"], "an exact copy of Models/Island/rock.fbx");
+}
