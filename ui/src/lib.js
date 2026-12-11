@@ -30,6 +30,8 @@ export const size = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ?
 export const plural = (n, one, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`
 export const libUrl = (p) => '/lib/' + p.split('/').map(encodeURIComponent).join('/')
 export const storeId = (a) => a.packages.map((p) => p.store?.link?.id ?? p.store?.id).find(Boolean)
+/** When an asset arrived (seconds); an index from before arrival times has only file times. */
+export const addedAt = (a) => a.added || a.mtime
 export const inDir = (path, dir) => path.startsWith(dir + '/')
 
 /** Full path as the team sees it (e.g. U:\Tools\...), for pasting into Unity's Import Package dialog. */
@@ -54,7 +56,7 @@ export async function copy(text) {
 
 export function sortAssets(list, sort) {
   const by = {
-    new: (a, b) => b.mtime - a.mtime,
+    new: (a, b) => addedAt(b) - addedAt(a),
     name: (a, b) => a.name.localeCompare(b.name),
     size: (a, b) => b.size - a.size,
   }[sort]

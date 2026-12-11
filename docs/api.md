@@ -152,6 +152,7 @@ Every asset, including those in the inbox and `_Needs Review`.
   }],
   "size": 512345678,
   "mtime": 1764570000.0,
+  "added": 1764590400.0,
   "version": "3.2.1",
   "thumb": "/thumb/Tools/Behavior%20AI/Emerald%20AI%203.0/Info.jpg?v=1764590400000",
   "latest": {"id": "...", "name": "3.3.0", "date": "...", "newer": true, "checked": 1764633600000},
@@ -169,6 +170,8 @@ Every asset, including those in the inbox and `_Needs Review`.
 - `latest` is the newest version on the Asset Store, or `null` when unknown. `newer` is true when it is newer than
   the newest package here (also for a re-upload under the same version name). `checked` is when Curator last read
   the store page (ms since 1970).
+- `mtime` is its newest file's modification time and `added` when it arrived (seconds since 1970): when Curator
+  first indexed its newest package, kept across moves and renames. Without packages, `added` is `mtime`.
 - `models` is how many 3D model files it holds, loose or inside its packages. `render` is the key a picture of its
   main model is kept under, or `null` when it has no model the viewer opens.
 

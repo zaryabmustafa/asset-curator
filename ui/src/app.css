@@ -100,7 +100,8 @@ select.sel { height: 38px; padding: 0 10px; background: var(--field); border: 1p
 .btn.p { background: var(--vio); border-color: var(--vio); color: #fff; }
 .btn.p:hover { background: #4a2ef0; border-color: #4a2ef0; }
 .btn:disabled { opacity: .5; cursor: default; }
-.band { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr)); gap: 12px; padding-top: 6px; }
+/* tiles keep their size: opening the detail panel drops a column instead of growing every tile (it looked like a zoom) */
+.band { display: grid; grid-template-columns: repeat(auto-fill, var(--tile)); gap: 12px; padding-top: 6px; }
 .strip .band { grid-auto-rows: 0; grid-template-rows: auto; row-gap: 0; overflow: hidden; } /* one row per strip on the home page */
 .strip .band.all { grid-auto-rows: auto; row-gap: 12px; overflow: visible; } /* a whole list: category, search, Updates, Inbox */
 .t { position: relative; background: var(--paper); border: 1px solid var(--slice); display: flex; flex-direction: column; text-align: left; min-width: 0; }
@@ -164,6 +165,7 @@ mark { background: var(--mark); color: var(--mag-ink); }
 @media (max-width: 760px) {
   .app, .app.has-ins { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .top { padding: 0 12px; } .scroll { padding: 4px 12px 24px; }
+  .band { grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr)); } /* a phone fills the row; the panel floats here */
   .seg.cells, .top select.sel, .search kbd { display: none; }
   .search { min-width: 0; }
   .seg button { padding: 0 10px; }

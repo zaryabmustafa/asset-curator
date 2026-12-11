@@ -13,7 +13,7 @@
   import Users from './Users.svelte'
   import Settings from './Settings.svelte'
   import Account from './Account.svelte'
-  import { get, send, parseRoute, href, size, ago, signedOut, darkQuery, applyTheme, setTheme, inDir } from './lib.js'
+  import { get, send, parseRoute, href, size, ago, signedOut, darkQuery, applyTheme, setTheme, inDir, addedAt } from './lib.js'
 
   let route = $state(parseRoute())
   let summary = $state(null)
@@ -47,13 +47,24 @@
   }
 
   const view = $derived(route.path.split('/')[1] || 'library')
-  const models = $derived(assets.filter((a) => a.models && !inDir(a.path, summary?.inbox_name || '_Unsorted') && !inDir(a.path, '_Needs Review')).length)
+  const filed = $derived(assets.filter((a) => !inDir(a.path, summary?.inbox_name || '_Unsorted') && !inDir(a.path, '_Needs Review')))
+  const models = $derived(filed.filter((a) => a.models).length)
+  const week = $derived(filed.filter((a) => addedAt(a) > Date.now() / 1000 - 7 * 86400).length) // added in the last 7 days
   const q = $derived(route.params.get('q') || '')
   const selected = $derived(route.params.get('a'))
   const scope = $derived(view === 'files' ? 'files' : 'assets')
   const tops = $derived((summary?.categories || []).filter((c) => !c.path.includes('/')))
   const openTop = $derived(route.path.startsWith('/c/') ? route.path.slice(3).split('/')[0] : '')
   const subsOf = (top) => (summary?.categories || []).filter((s) => s.path.startsWith(top + '/'))
+  // on a phone the rail is a scrolling strip: keep the current view's link in sight
+  let railEl = $state()
+  $effect(() => {
+    view
+    const on = railEl?.querySelector('.nv.on')
+    if (!on || railEl.scrollWidth <= railEl.clientWidth) return
+    const [r, o] = [railEl.getBoundingClientRect(), on.getBoundingClientRect()]
+    if (o.left < r.left || o.right > r.right) railEl.scrollTo({ left: railEl.scrollLeft + o.left - r.left - 8, behavior: still.matches ? 'auto' : 'smooth' })
+  })
   let open = $state({}) // expanded categories in the rail; the one you're viewing opens itself
   $effect(() => {
     if (openTop) open[openTop] = true
@@ -139,7 +150,7 @@
   <Login onin={(u) => ((me = u), (lastKey = ''), refresh())} />
 {:else if me}
 <div class="app" class:has-ins={selected}>
-  <nav class="rail" aria-label="Library">
+  <nav class="rail" aria-label="Library" bind:this={railEl}>
     <div class="rail-head">
     <div class="brand"><Mark />Curator</div>
     <a class="nv" class:on={view === 'library' || view === 'c'} href="#/"><Icon name="library" />Library<span class="n">{summary?.counts.assets ?? ''}</span></a>
@@ -149,6 +160,7 @@
       {#if summary?.counts.review}<span class="n mag">{summary.counts.review}</span>{/if}</a>
     <a class="nv" class:on={view === 'updates'} href="#/updates"><Icon name="up" />Updates
       {#if summary?.counts.updates}<span class="n hot">{summary.counts.updates}</span>{/if}</a>
+    <a class="nv" class:on={view === 'recent'} href="#/recent"><Icon name="clock" />Recently added<span class="n" title="Added in the last 7 days">{week || ''}</span></a>
     <a class="nv" class:on={view === 'models'} href="#/models"><Icon name="cube" />3D models<span class="n">{models || ''}</span></a>
     <a class="nv" class:on={view === 'duplicates'} href="#/duplicates"><Icon name="dupes" />Duplicates<span class="n">{summary?.counts.duplicates || ''}</span></a>
     <a class="nv" class:on={view === 'log'} href="#/log"><Icon name="log" />Move log</a>
@@ -243,9 +255,9 @@
         <button class:on={scope === 'files'} role="tab" aria-selected={scope === 'files'} onclick={() => nav('/files', { q })}>Files inside</button>
       </div>
       {#if scope === 'assets'}
-        <select class="sel" bind:value={sort} aria-label="Sort">
+        {#if view !== 'recent'}<select class="sel" bind:value={sort} aria-label="Sort">
           <option value="new">Recently added</option><option value="name">Name</option><option value="size">Size</option>
-        </select>
+        </select>{/if}
         <div class="seg cells" aria-label="Tile size">
           {#each ['S', 'M', 'L'] as s}<button class:on={tile === s} onclick={() => (tile = s)}>{s}</button>{/each}
         </div>

@@ -916,7 +916,7 @@ fn plain_tar_and_broken_packages() {
     let data = t.path().join("data");
     let db = core::open_db(&data).unwrap();
     db.execute(
-        "insert into packages values('X.unitypackage',1,2.0,null,'invalid gzip header',0)",
+        "insert into packages(path,size,mtime,meta,error,nfiles) values('X.unitypackage',1,2.0,null,'invalid gzip header',0)",
         [],
     )
     .unwrap();
@@ -1501,4 +1501,86 @@ fn model_renders_become_card_images_and_follow_moves() {
     let moved = get("Truck");
     assert_eq!(moved.path, "3D/Vehicles/Land/Truck");
     assert_eq!(moved.thumb.as_deref(), Some(thumb.as_str()));
+}
+
+#[test]
+fn recently_added_follows_arrival_not_file_dates() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000); // 2020
+    let pkg = |rel: &str| {
+        let p = root.join(rel);
+        fake_unitypackage(&p, serde_json::json!({}));
+        fs::File::options()
+            .write(true)
+            .open(&p)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    };
+    let added = |name: &str| -> f64 {
+        let db = core::connect(&data).unwrap();
+        let mut q = db.prepare("select json from assets").unwrap();
+        let all: Vec<core::Asset> = q
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|j| serde_json::from_str(&j.unwrap()).unwrap())
+            .collect();
+        all.iter().find(|a| a.name == name).unwrap().added
+    };
+    // the first index has nothing else to go by: file dates
+    pkg("Tools/First/First.unitypackage");
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    assert_eq!(added("First"), 1_600_000_000.0);
+
+    // an old package queued for a re-read before arrival times were kept is not a new arrival
+    let db = core::connect(&data).unwrap();
+    db.execute("update packages set added=null, mtime=-1", []).unwrap();
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    assert_eq!(added("First"), 1_600_000_000.0);
+
+    // a later arrival counts from when Curator saw it, even if the copy kept its old date
+    let before = core::now_secs();
+    pkg("_Unsorted/Late/Late.unitypackage");
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    let seen = added("Late");
+    assert!(seen >= before, "{seen} < {before}");
+
+    // filing it (a move) keeps that time; a re-read of a changed package does too
+    fs::create_dir_all(root.join("Tools")).unwrap();
+    fs::rename(root.join("_Unsorted/Late"), root.join("Tools/Late")).unwrap();
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    assert_eq!(added("Late"), seen);
+    core::connect(&data)
+        .unwrap()
+        .execute("update packages set mtime=-1", [])
+        .unwrap();
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    assert_eq!(added("Late"), seen);
+    assert_eq!(added("First"), 1_600_000_000.0);
+}
+
+#[test]
+fn packages_after_an_empty_first_scan_count_as_new() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    fs::create_dir_all(&root).unwrap();
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap(); // nothing there yet
+    let p = root.join("Tools/Old/Old.unitypackage");
+    fake_unitypackage(&p, serde_json::json!({}));
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let before = core::now_secs();
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    let j: String = core::connect(&data)
+        .unwrap()
+        .query_row("select json from assets", [], |r| r.get(0))
+        .unwrap();
+    let a: core::Asset = serde_json::from_str(&j).unwrap();
+    assert!(a.added >= before, "{} < {before}", a.added);
 }
