@@ -1584,3 +1584,187 @@ fn packages_after_an_empty_first_scan_count_as_new() {
     let a: core::Asset = serde_json::from_str(&j).unwrap();
     assert!(a.added >= before, "{} < {before}", a.added);
 }
+
+fn fps(root: &Path, rel: &str, vid: &str, v: &str, secs: u64) {
+    let p = root.join(rel);
+    fake_unitypackage(
+        &p,
+        serde_json::json!({"id": "77", "title": "FPS Engine", "version_id": vid, "version": v}),
+    );
+    let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    fs::File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_modified(t)
+        .unwrap();
+}
+
+fn deleted(data: &Path) -> Vec<String> {
+    organize::read_log(data)
+        .iter()
+        .filter_map(|e| e["deleted"].as_str().map(String::from))
+        .collect()
+}
+
+#[test]
+fn older_versions_arriving_are_deleted_when_filed() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    fps(
+        &root,
+        "Systems/FPS Engine/FPS Engine v1.3.2.unitypackage",
+        "2",
+        "1.3.2",
+        1_600_000_000,
+    );
+    // an older package, an older version's folder with its picture, one with other files, the same version again
+    fps(
+        &root,
+        "_Unsorted/FPS Engine v1.0.unitypackage",
+        "1",
+        "1.0",
+        1_600_000_000,
+    );
+    fps(
+        &root,
+        "_Unsorted/Old FPS/FPS Engine v1.1.unitypackage",
+        "1",
+        "1.1",
+        1_600_000_000,
+    );
+    touch(&root.join("_Unsorted/Old FPS/Info.png"));
+    fps(
+        &root,
+        "_Unsorted/Mixed/FPS Engine v1.0.unitypackage",
+        "1",
+        "1.0",
+        1_600_000_000,
+    );
+    touch(&root.join("_Unsorted/Mixed/notes.txt"));
+    fps(&root, "_Unsorted/FPS copy.unitypackage", "2", "1.3.2", 1_600_000_000);
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+
+    let db = core::open_db(&data).unwrap();
+    let (moves, _) = organize::plan(&root, &data, &db, &root.join("_Unsorted"), "_Unsorted", 0.0, false);
+    let dels: Vec<&str> = moves
+        .iter()
+        .filter(|m| m.kind == "delete")
+        .map(|m| m.src.as_str())
+        .collect();
+    assert_eq!(dels, ["_Unsorted/FPS Engine v1.0.unitypackage", "_Unsorted/Old FPS"]);
+
+    organize::organize(&root, &data, "_Unsorted", false, true, 0.0, "test").unwrap();
+    assert_eq!(
+        deleted(&data),
+        ["_Unsorted/FPS Engine v1.0.unitypackage", "_Unsorted/Old FPS"]
+    );
+    let files = tree(&root);
+    assert!(files.contains(&"Systems/FPS Engine/FPS Engine v1.3.2.unitypackage".to_string()));
+    assert!(
+        files.iter().any(|f| f.ends_with("notes.txt")) && files.iter().any(|f| f.ends_with("v1.0.unitypackage")),
+        "a folder with more than packages and pictures is filed, not deleted: {files:?}"
+    );
+    assert!(
+        files.iter().any(|f| f.starts_with("_Duplicates/")),
+        "the same version again is a duplicate, not deleted: {files:?}"
+    );
+    assert!(
+        organize::undo(&root, &data, None, "test").is_ok(),
+        "undo passes deletions by"
+    );
+
+    // the index says a newer version is here, but it was deleted by hand since: the older one is kept
+    fps(&root, "_Unsorted/Late v0.9.unitypackage", "1", "0.9", 1_600_000_000);
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    fs::remove_file(root.join("Systems/FPS Engine/FPS Engine v1.3.2.unitypackage")).unwrap();
+    organize::organize(&root, &data, "_Unsorted", false, true, 0.0, "test").unwrap();
+    assert!(!deleted(&data).iter().any(|d| d.contains("Late")));
+    assert!(tree(&root).iter().any(|f| f.contains("v0.9")));
+}
+
+#[test]
+fn older_versions_already_here_are_deleted_on_request() {
+    let t = tempfile::tempdir().unwrap();
+    let (root, data) = (t.path().join("lib"), t.path().join("data"));
+    fps(
+        &root,
+        "Systems/FPS Engine/FPS Engine v1.3.2.unitypackage",
+        "2",
+        "1.3.2",
+        1_600_000_000,
+    );
+    fps(
+        &root,
+        "Systems/FPS Engine/FPS Engine v1.1.unitypackage",
+        "1",
+        "1.1",
+        1_700_000_000,
+    );
+    fps(
+        &root,
+        "Old Stuff/FPS Engine/FPS Engine v1.0.unitypackage",
+        "1",
+        "1.0",
+        1_600_000_000,
+    );
+    touch(&root.join("Old Stuff/FPS Engine/Info.png"));
+    core::scan(&root, &data, 1, "_Unsorted", "test").unwrap();
+    let db = core::open_db(&data).unwrap();
+
+    // an asset arrived when its newest version did, not when an older copy did
+    let a = core::load_assets(&db)
+        .unwrap()
+        .into_iter()
+        .find(|a| a.path == "Systems/FPS Engine")
+        .unwrap();
+    assert_eq!(a.added, 1_600_000_000.0);
+
+    let older: Vec<String> = organize::older_versions(&db, "_Unsorted")
+        .into_iter()
+        .map(|o| o.path)
+        .collect();
+    assert_eq!(
+        older,
+        [
+            "Old Stuff/FPS Engine/FPS Engine v1.0.unitypackage",
+            "Systems/FPS Engine/FPS Engine v1.1.unitypackage"
+        ]
+    );
+    // only what was asked for, never the newest version; a folder left with only its picture goes too
+    let n = organize::delete_older(
+        &root,
+        &data,
+        "_Unsorted",
+        &[
+            "Old Stuff/FPS Engine/FPS Engine v1.0.unitypackage".into(),
+            "Systems/FPS Engine/FPS Engine v1.3.2.unitypackage".into(),
+        ],
+        "test",
+    )
+    .unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(
+        tree(&root),
+        [
+            "Systems/FPS Engine/FPS Engine v1.1.unitypackage",
+            "Systems/FPS Engine/FPS Engine v1.3.2.unitypackage"
+        ]
+    );
+    assert_eq!(
+        deleted(&data),
+        [
+            "Old Stuff/FPS Engine/FPS Engine v1.0.unitypackage",
+            "Old Stuff/FPS Engine"
+        ]
+    );
+    organize::delete_older(
+        &root,
+        &data,
+        "_Unsorted",
+        &["Systems/FPS Engine/FPS Engine v1.1.unitypackage".into()],
+        "test",
+    )
+    .unwrap();
+    assert_eq!(tree(&root), ["Systems/FPS Engine/FPS Engine v1.3.2.unitypackage"]);
+}

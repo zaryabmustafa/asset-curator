@@ -68,6 +68,8 @@ curl -b jar 'http://localhost:8777/api/files?q=explosion%20wav'
 | `GET` | [`/api/covers/preview`](#get-apicoverspreview) | Admin |
 | `POST` | [`/api/store/recheck-all`](#post-apistorerecheck-all) | Admin |
 | `POST` | [`/api/asset/{id}/delete-package`](#post-apiassetiddelete-package) | Admin |
+| `GET` | [`/api/older`](#get-apiolder) | Admin |
+| `POST` | [`/api/older/delete`](#post-apiolderdelete) | Admin |
 | `GET` | [`/api/users`](#get-apiusers) | Admin |
 | `POST` | [`/api/users`](#post-apiusers) | Admin |
 | `DELETE` | [`/api/users/{name}`](#delete-apiusersname) | Admin |
@@ -259,13 +261,16 @@ Files under `_Duplicates/`: `[{"path": "_Duplicates/_Unsorted/Foo.unitypackage",
 
 ### `GET /api/log`
 
-The last 100 runs from `moves.log`, newest first, and the pending re-sort plan.
+The last 100 runs from `moves.log`, newest first, the pending re-sort plan, and the last 200 deletions (newest
+first; they can't be undone).
 
 ```json
 {
   "runs": [{"run": "1764570000000", "trigger": "inbox", "by": "auto", "undone": false, "undone_by": null,
             "moves": [{"src": "_Unsorted/Footsteps Pack", "dst": "Audio/Footsteps Pack"}]}],
-  "plan": {"created": 1764571000000, "moves": [], "notes": []}
+  "plan": {"created": 1764571000000, "moves": [], "notes": []},
+  "deleted": [{"deleted": "_Unsorted/FPS Engine v1.0.unitypackage", "at": 1764572000000, "by": "auto",
+               "why": "an older version (v1.3.2 is in Systems/FPS Engine)"}]
 }
 ```
 
@@ -441,6 +446,23 @@ Body `{"path": "Systems/FPS Engine/FPS Engine v1.3.2.unitypackage"}`. Deletes th
 reads the asset's folder again. Only a package listed in that asset's `packages`, never its last one; fails while
 a scan or a job runs. Recorded in `moves.log` as `{"deleted": path, "at": ms, "by": user}` (no run, so it can't be
 undone). Returns `{"ok": true}`.
+
+### `GET /api/older`
+
+Older versions in the library: every Asset Store package outside the inbox and `_Needs Review` with a lower
+store version ID than the newest package of the same product. From the index; reads only.
+
+```json
+[{"path": "Old Stuff/FPS Engine/FPS Engine v1.0.unitypackage", "size": 12345678, "version": "1.0",
+  "newer": "v1.3.2 is in Systems/FPS Engine"}]
+```
+
+### `POST /api/older/delete`
+
+Body `{"paths": ["Old Stuff/FPS Engine/FPS Engine v1.0.unitypackage"]}`: the paths `GET /api/older` listed.
+Deletes them for good, each only if it is still an older version (both headers are read again), and an asset
+folder left with only pictures and OS junk. A path that isn't an older version is ignored. Each deletion is
+recorded in `moves.log` with a `why`. Job: `Deleting older versions`; a scan follows.
 
 ## Users
 

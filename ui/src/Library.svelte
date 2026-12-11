@@ -76,7 +76,9 @@
   const WAIT = ['not looked up yet', 'not read yet', 'changed in the last few minutes']
   function stateOf(a) {
     if (!plan) return { kind: 'wait', text: 'Working out where it goes…' }
-    const d = plan.moves.find((m) => m.src === a.path)?.dst.split('/').slice(0, -1).join(' / ')
+    const m = plan.moves.find((m) => m.src === a.path)
+    if (m?.kind === 'delete') return { kind: 'ready', text: 'Older: deleted on filing' }
+    const d = m?.dst.split('/').slice(0, -1).join(' / ')
     if (d && !d.startsWith('_Needs Review')) return { kind: 'ready', text: d }
     const why = plan.notes.find((n) => n.path === a.path)?.why || "Curator can't tell where it goes"
     return { kind: WAIT.some((w) => why.includes(w)) ? 'wait' : 'need', text: why }

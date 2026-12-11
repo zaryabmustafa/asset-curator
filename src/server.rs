@@ -116,6 +116,8 @@ pub fn run(cfg: Config, host: &str, port: u16) -> Result<()> {
         .route("/api/covers/preview", get(covers_preview))
         .route("/api/store/recheck-all", post(store_recheck_all))
         .route("/api/asset/{id}/delete-package", post(asset_delete_package))
+        .route("/api/older", get(older_list))
+        .route("/api/older/delete", post(older_delete))
         .route("/api/users", get(users_list).post(users_save))
         .route("/api/users/{name}", axum::routing::delete(users_delete))
         .route_layer(middleware::from_fn_with_state(
@@ -830,7 +832,9 @@ async fn log(State(a): S) -> R {
         }
         let runs: Vec<Value> = runs.into_iter().rev().take(100).map(|r| r.1).collect();
         let plan: Option<Value> = std::fs::read_to_string(a.cfg.data.join("plan.json")).ok().and_then(|s| serde_json::from_str(&s).ok());
-        Ok(json!({"runs": runs, "plan": plan}))
+        // deletions can't be undone, so they're listed apart from the runs
+        let deleted: Vec<&Value> = entries.iter().rev().filter(|e| e["deleted"].is_string()).take(200).collect();
+        Ok(json!({"runs": runs, "plan": plan, "deleted": deleted}))
     })
     .await?;
     Ok(Json(v))
@@ -1322,6 +1326,27 @@ async fn asset_delete_package(
     })
     .await?;
     Ok(Json(json!({"ok": true})))
+}
+
+/// Older versions of products the library also holds newer (Settings preview). Reads only.
+async fn older_list(State(a): S) -> R {
+    Ok(Json(json!(
+        blocking(move || Ok(organize::older_versions(&db(&a)?, &a.cfg.inbox))).await?
+    )))
+}
+
+#[derive(Deserialize)]
+struct OlderB {
+    paths: Vec<String>,
+}
+
+/// Delete the older versions the preview listed, for good, as a job; the rescan after it updates the index.
+async fn older_delete(State(a): S, Extension(me): Extension<User>, Json(b): Json<OlderB>) -> R {
+    start_job(&a, "Deleting older versions", &me.name.clone(), move |a| {
+        let n = organize::delete_older(&a.cfg.root, &a.cfg.data, &a.cfg.inbox, &b.paths, &me.name)?;
+        println!("deleted {n} older versions");
+        Ok(())
+    })
 }
 
 /// Look every product up again, ignoring the weekly cache: marks them all stale, and the job's rescan re-reads

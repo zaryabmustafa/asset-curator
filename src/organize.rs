@@ -1,7 +1,9 @@
 //! Sorting the library into Asset Store categories: store lookups, plan, apply, undo, watch.
-//! Packages and files are never deleted by Curator itself: exact duplicates go to _Duplicates/, every rename is
-//! logged in moves.log. The exceptions: a store cover replaces the older Info images in an asset's folder (when
-//! turned on), and delete_package removes an older version an Admin asked to delete.
+//! Packages and files are only moved: exact duplicates go to _Duplicates/, every rename is logged in moves.log.
+//! The exceptions (docs/organizing.md, "What Curator changes on disk"): filing deletes an inbox item that is only
+//! older versions of store products the library holds newer (superseded); a store cover replaces the older Info
+//! images in an asset's folder (when turned on); delete_package and delete_older remove older versions an Admin
+//! asked to delete. Every deletion is logged in moves.log and can't be undone.
 use crate::core::*;
 use anyhow::Result;
 use rusqlite::{params, Connection};
@@ -679,6 +681,7 @@ pub fn plan(
 ) -> (Vec<Move>, Vec<Note>) {
     let fmap = folder_map(data);
     let homes = homes(db, inbox);
+    let have = newest_versions(db, inbox);
     let now = now_secs();
     let (mut moves, mut notes) = (Vec::new(), Vec::new());
     for a in classify(root, Some(start), inbox) {
@@ -689,6 +692,21 @@ pub fn plan(
                 why: "changed in the last few minutes, maybe still copying".into(),
             });
             continue;
+        }
+        // only older versions of what the library has newer: deleted when filed (docs/organizing.md)
+        if in_dir(&a.path, inbox) {
+            if let Some(why) = superseded(root, &have, &a.path) {
+                notes.push(Note {
+                    path: a.path.clone(),
+                    why,
+                });
+                moves.push(Move {
+                    src: a.path.clone(),
+                    kind: "delete".into(),
+                    ..Default::default()
+                });
+                continue;
+            }
         }
         let pkgs: Vec<String> = a.packages.iter().map(|p| p.path.clone()).collect();
         let ids = package_ids(root, &pkgs);
@@ -907,6 +925,178 @@ fn homes(db: &Connection, inbox: &str) -> HashMap<String, String> {
         }
     }
     best.into_iter().map(|(id, (_, path))| (id, path)).collect()
+}
+
+/// A package's Asset Store version ID, which grows with every upload; None without one.
+pub fn version_id(m: &Value) -> Option<u64> {
+    let v = &m["version_id"];
+    v.as_str()
+        .and_then(|s| s.parse().ok())
+        .or(v.as_u64())
+        .filter(|v| *v > 0)
+}
+
+/// Store product and version ID read from a package's header on disk (not the index).
+fn product_version(root: &Path, rel: &str) -> Option<(String, u64)> {
+    let m = store_meta(&crate::server::under(root, rel)?)?;
+    Some((store_id(&m)?, version_id(&m)?))
+}
+
+/// The newest version the library has of each store product, from the index: (version ID, version name, package
+/// path). What's still in the inbox or Needs review doesn't count yet.
+fn newest_versions(db: &Connection, inbox: &str) -> HashMap<String, (u64, String, String)> {
+    let mut best: HashMap<String, (u64, String, String)> = HashMap::new();
+    for a in load_assets(db).unwrap_or_default() {
+        if [inbox, REVIEW, "_Duplicates"].iter().any(|t| in_dir(&a.path, t)) {
+            continue;
+        }
+        for p in &a.packages {
+            let Some(m) = &p.store else { continue };
+            let (Some(id), Some(v)) = (store_id(m), version_id(m)) else {
+                continue;
+            };
+            if best.get(&id).is_none_or(|b| v > b.0) {
+                best.insert(id, (v, p.version.clone(), p.path.clone()));
+            }
+        }
+    }
+    best
+}
+
+/// Whether `rel` is an older version of a product whose newer version `newest` lists, read from both headers on
+/// disk: the index can be behind (a newer copy deleted by hand since must not take the older one with it).
+fn older_than_newest(root: &Path, newest: &HashMap<String, (u64, String, String)>, rel: &str) -> Option<String> {
+    let (id, v) = product_version(root, rel)?;
+    let (have, name, at) = newest.get(&id)?;
+    (v < *have && product_version(root, at) == Some((id, *have)))
+        .then(|| format!("v{name} is in {}", at.rsplit_once('/').map_or(at.as_str(), |p| p.0)))
+}
+
+/// Pictures and OS junk only (what's left of an asset folder once its packages are gone).
+fn only_pictures(root: &Path, dir: &Path) -> bool {
+    walk_files(dir, root)
+        .iter()
+        .all(|f| IMG_EXT.contains(&ext(&f.path).as_str()) || is_junk(&fname(Path::new(&f.path))))
+}
+
+/// Why inbox item `rel` is only older versions of products the library holds newer, so filing deletes it: every
+/// package in it is an Asset Store package with a lower version ID than the newest one here, and anything else
+/// in it is pictures or OS junk. None otherwise; the same version again is filed as usual (_Duplicates).
+fn superseded(root: &Path, newest: &HashMap<String, (u64, String, String)>, rel: &str) -> Option<String> {
+    let full = crate::server::under(root, rel)?;
+    let pkgs: Vec<String> = if full.is_dir() {
+        if !walk_files(&full, root).iter().all(|f| {
+            PKG_EXT.contains(&ext(&f.path).as_str())
+                || IMG_EXT.contains(&ext(&f.path).as_str())
+                || is_junk(&fname(Path::new(&f.path)))
+        }) {
+            return None;
+        }
+        walk_files(&full, root)
+            .into_iter()
+            .map(|f| f.path)
+            .filter(|p| PKG_EXT.contains(&ext(p).as_str()))
+            .collect()
+    } else {
+        vec![rel.to_string()]
+    };
+    let mut why = None;
+    for p in &pkgs {
+        why = Some(older_than_newest(root, newest, p)?);
+    }
+    why.map(|w| format!("deleted when filed: an older version ({w})"))
+}
+
+/// An older version in the library of a product it also holds newer (Settings, "Older versions").
+#[derive(Clone, Debug, Serialize)]
+pub struct Older {
+    pub path: String,
+    pub size: u64,
+    pub version: String,
+    /// where the newer version is, and which it is: "v1.6.2 is in Systems/FPS Engine"
+    pub newer: String,
+}
+
+/// Every store package outside the inbox with a lower version ID than the newest one the index has of the same
+/// product. From the index only; delete_older reads the headers again before deleting anything.
+pub fn older_versions(db: &Connection, inbox: &str) -> Vec<Older> {
+    let newest = newest_versions(db, inbox);
+    let mut out = Vec::new();
+    for a in load_assets(db).unwrap_or_default() {
+        if [inbox, REVIEW, "_Duplicates"].iter().any(|t| in_dir(&a.path, t)) {
+            continue;
+        }
+        for p in &a.packages {
+            let Some(m) = &p.store else { continue };
+            let (Some(id), Some(v)) = (store_id(m), version_id(m)) else {
+                continue;
+            };
+            if let Some((_, name, at)) = newest.get(&id).filter(|b| v < b.0) {
+                out.push(Older {
+                    path: p.path.clone(),
+                    size: p.size,
+                    version: p.version.clone(),
+                    newer: format!("v{name} is in {}", at.rsplit_once('/').map_or(at.as_str(), |x| x.0)),
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
+/// Delete, for good, the older versions among `paths` (the ones the Settings preview showed), each still older
+/// on disk than a newer version that is still there. An asset folder left with only pictures goes too. Each
+/// deletion is recorded in moves.log ("deleted", no run: undo passes it by). Returns how many were deleted.
+pub fn delete_older(root: &Path, data: &Path, inbox: &str, paths: &[String], by: &str) -> Result<usize> {
+    let db = connect(data)?;
+    let newest = newest_versions(&db, inbox);
+    let assets = load_assets(&db)?;
+    let mut log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data.join("moves.log"))?;
+    let mut n = 0;
+    for o in older_versions(&db, inbox).iter().filter(|o| paths.contains(&o.path)) {
+        let (Some(full), Some(why)) = (
+            crate::server::under(root, &o.path),
+            older_than_newest(root, &newest, &o.path),
+        ) else {
+            println!("  kept {}: no longer an older version of something here", o.path);
+            continue;
+        };
+        fs::remove_file(&full)?;
+        writeln!(
+            log,
+            "{}",
+            json!({"deleted": o.path, "at": now_ms(), "by": by, "why": format!("an older version ({why})")})
+        )?;
+        n += 1;
+        let folder = assets
+            .iter()
+            .find(|a| a.kind == "folder" && a.packages.iter().any(|p| p.path == o.path));
+        if let Some(dir) = folder.and_then(|a| crate::server::under(root, &a.path)) {
+            if dir.is_dir()
+                && only_pictures(root, &dir)
+                && !walk_files(&dir, root)
+                    .iter()
+                    .any(|f| PKG_EXT.contains(&ext(&f.path).as_str()))
+            {
+                fs::remove_dir_all(&dir)?;
+                writeln!(
+                    log,
+                    "{}",
+                    json!({"deleted": rel(&dir, root), "at": now_ms(), "by": by, "why": "only its pictures were left"})
+                )?;
+                prune_empty(
+                    root,
+                    dir.parent().map(Path::to_path_buf).unwrap_or_default(),
+                    &[root.join(inbox)],
+                );
+            }
+        }
+    }
+    Ok(n)
 }
 
 /// Whether library path `path` is inside folder `dir`.
@@ -1346,7 +1536,44 @@ pub fn apply(
         .append(true)
         .open(data.join("moves.log"))?;
     let mut done = 0;
+    // deletes only come from filing the inbox (one folder at the root, so the first part of their path); read
+    // everything again now: a plan can be minutes old
+    let newest = match moves.iter().find(|m| m.kind == "delete") {
+        Some(m) => newest_versions(&connect(data)?, m.src.split('/').next().unwrap_or_default()),
+        None => HashMap::new(),
+    };
     for m in moves {
+        if m.kind == "delete" {
+            match superseded(root, &newest, &m.src) {
+                Some(why) => {
+                    let full = root.join(&m.src);
+                    let r = if full.is_dir() {
+                        fs::remove_dir_all(&full)
+                    } else {
+                        fs::remove_file(&full)
+                    };
+                    match r {
+                        Ok(()) => {
+                            writeln!(
+                                log,
+                                "{}",
+                                json!({"deleted": m.src, "at": now_ms(), "by": by, "why": why.trim_start_matches("deleted when filed: ")})
+                            )?;
+                            done += 1;
+                            println!("  {}  deleted: {why}", m.src);
+                        }
+                        Err(e) => println!("  FAILED to delete {}: {e}", m.src),
+                    }
+                }
+                None => println!("  kept {}: no longer only an older version of something here", m.src),
+            }
+            prune_empty(
+                root,
+                root.join(&m.src).parent().map(Path::to_path_buf).unwrap_or_default(),
+                keep,
+            );
+            continue;
+        }
         let (src, mut dst) = (root.join(&m.src), root.join(&m.dst));
         let r: std::io::Result<()> = (|| {
             // same folder name but a different product there already: disambiguate by publisher

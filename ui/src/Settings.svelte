@@ -2,7 +2,7 @@
   import Icon from './Icon.svelte'
   import EmptyState from './EmptyState.svelte'
   import { tick } from 'svelte'
-  import { get, send, plural as count } from './lib.js'
+  import { get, send, size, plural as count } from './lib.js'
   let { summary, refresh } = $props()
 
   let s = $state(null) // {auto_file, settle, folders, offline, store: {products, unanswered}}
@@ -12,6 +12,7 @@
   let msg = $state('')
   let busy = $state(false)
   let covers = $state(null) // cover preview: [{id, name, path, thumb, cover, replaces}]
+  let older = $state(null) // older versions preview: [{path, size, version, newer}]
 
   const toMap = () => Object.fromEntries(rows.filter((r) => r.from.trim()).map((r) => [r.from.trim().replace(/^\/+|\/+$/g, ''), r.to.trim().replace(/^\/+|\/+$/g, '') || null]))
   const dirty = $derived(JSON.stringify(toMap()) !== saved)
@@ -50,6 +51,10 @@
   const previewCovers = () => run(async () => { covers = await get('/api/covers/preview') }, 'Preview ready. Nothing has changed on disk.')
   const deletes = $derived((covers || []).reduce((n, c) => n + c.replaces.length, 0))
   const store = (path, done) => run(async () => { await send(path); await refresh() }, done)
+  const findOlder = () => run(async () => { older = await get('/api/older') }, 'Preview ready. Nothing has changed on disk.')
+  const olderSize = $derived((older || []).reduce((n, o) => n + o.size, 0))
+  const deleteOlder = () => confirm(`Delete ${count(older.length, 'older version')} (${size(olderSize)}) for good? They can't be brought back from the Move log.`) &&
+    run(async () => { await send('/api/older/delete', { paths: older.map((o) => o.path) }); older = null; await refresh() }, 'Deleting older versions. Progress shows in the sidebar; each one is listed in the Move log.')
   async function addRow() {
     rows.push({ from: '', to: '' })
     await tick()
@@ -176,6 +181,40 @@
       {/if}
     </div>
   </section>
+
+  <section class="srow">
+    <div class="lead">
+      <h3>Older versions</h3>
+      <p>When the library has a newer version of an Asset Store product, an older one arriving in the inbox is deleted when it's filed. Curator compares the store's version IDs, never file dates.</p>
+      <p>This finds older versions already in the library. Deleted packages can't be restored from the Move log.</p>
+    </div>
+    <div class="ctl">
+      <div class="bar-row">
+        <button class="btn" disabled={busy} onclick={findOlder}>Find older versions</button>
+        {#if older?.length}<button class="btn danger" disabled={busy || summary?.job} onclick={deleteOlder}>Delete {count(older.length, 'older version')}</button>{/if}
+      </div>
+      {#if older}
+        {#if older.length}
+          <dl class="stats">
+            <div class="warn"><dt>Older versions that would be deleted</dt><dd>{older.length.toLocaleString()}</dd></div>
+            <div><dt>Space freed</dt><dd>{size(olderSize)}</dd></div>
+          </dl>
+          <ul class="cov">
+            {#each older.slice(0, 200) as o (o.path)}
+              <li>
+                <span class="what"><b>{o.path.split('/').pop()}</b><span class="mono dim">{o.path}</span>
+                  <small class="keep">Keeps {o.newer}</small></span>
+                <span class="mono dim sz">{size(o.size)}</span>
+              </li>
+            {/each}
+          </ul>
+          {#if older.length > 200}<p class="dim small">And {(older.length - 200).toLocaleString()} more.</p>{/if}
+        {:else}
+          <p class="none">No older versions: every Asset Store product here is only its newest version.</p>
+        {/if}
+      {/if}
+    </div>
+  </section>
 {/if}
 {#key msg}{#if msg}<p class="toast" role="status">{msg.text}</p>{/if}{/key}
 
@@ -223,5 +262,9 @@
   .what .mono { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .what small { font-size: 12px; color: var(--mag-ink); }
   .small { font-size: 12px; }
+  .what small.keep { color: var(--dim); }
+  .sz { margin-left: auto; flex: none; font-size: 12px; }
+  .btn.danger { color: var(--mag-ink); border-color: var(--mag); }
+  .btn.danger:hover:not(:disabled) { background: var(--mag-wash); }
   @media (max-width: 900px) { .srow { grid-template-columns: minmax(0, 1fr); gap: 12px; } .bar-row .dim { text-align: left; } }
 </style>
