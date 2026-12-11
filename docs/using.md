@@ -107,7 +107,7 @@ Recently added shows the 200 newest assets, grouped as Today, Yesterday, Last 7 
 each tile says when it arrived. The number in the sidebar counts the ones added in the last 7 days. Assets still in
 the inbox or in Needs review are left out. The *Recently added* sort order uses the same times.
 
-An asset counts as added when Curator first indexed its newest package, not when the file was last changed: a
+An asset counts as added when Curator first indexed its newest version, not when the file was last changed: a
 package copied with its old date still shows as new. Moving, renaming or filing it keeps that time. On the first
 scan, and for packages indexed before this was recorded, file times are used instead. Assets with no packages
 (loose files only) always go by their newest file time.
@@ -135,11 +135,12 @@ Curator never deletes them; remove them yourself once you are sure.
 
 ## Inbox, Needs review and Move log
 
-These views are about sorting the library. See [Organizing](organizing.md).
+These views are about sorting the library. See [Organizing](organizing.md). The Move log lists every run of
+moves (each can be undone) and, under *Deleted*, every package or folder Curator deleted, which can't be undone.
 
 ## Settings
 
-Admins get a **Settings** page with four parts:
+Admins get a **Settings** page with five parts:
 
 - **Inbox**: where the inbox and the optional drop folder are (`CURATOR_INBOX`, `CURATOR_DROP`), and a switch
   for automatic inbox filing with the settle time (`--settle`). This overrides
@@ -151,6 +152,10 @@ Admins get a **Settings** page with four parts:
 - **Store covers**: whether scans replace `Info` images with the Asset Store cover (off by default), with a
   **Preview changes** list of every folder that would change and every image that would be deleted, and
   **Replace now** to run a scan once it is on. See [Organizing](organizing.md#covers).
+- **Older versions**: **Find older versions** lists every Asset Store package with a newer version of the same
+  product elsewhere in the library, with the space it takes; **Delete** removes them for good after a
+  confirmation. Older versions arriving in the inbox are deleted when they're filed. See
+  [Organizing](organizing.md#what-curator-changes-on-disk).
 
 ## 3D preview
 

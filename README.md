@@ -32,7 +32,8 @@ small binary with the web UI built in; run it directly or in Docker.
 - **Everything else too.** Non-store items are placed by a map of your old folders or by what they contain;
   anything unclear goes to `_Needs Review/`, where you pick a category.
 - **Reversible.** Whole-library re-sorts are previewed first, every move is logged and can be undone, and
-  same-name, same-size copies go to `_Duplicates/` instead of being deleted.
+  same-name, same-size copies go to `_Duplicates/` instead of being deleted. The one exception: an older version
+  of a store product you already have newer is deleted when it's filed (logged, not undoable).
 - **Team sign-in.** Viewer, Editor and Admin roles; the admin account comes from the environment.
 
 ![Asset detail panel](docs/images/inspector.png)

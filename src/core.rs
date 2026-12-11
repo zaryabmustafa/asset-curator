@@ -1297,16 +1297,6 @@ fn rebuild_assets(db: &Connection, found: &[Found]) -> Result<()> {
 /// index hasn't read yet arrived (now, or None on the first index, which goes by file times).
 fn put_asset(t: &Connection, f: &Found, new: Option<f64>) -> Result<()> {
     let mut meta = t.prepare_cached("select meta,error,nfiles from packages where path=?")?;
-    let mut arrived = t.prepare_cached("select added from packages where path=?")?;
-    let added = f
-        .packages
-        .iter()
-        .filter_map(|s| {
-            arrived
-                .query_row([&s.path], |r| r.get::<_, Option<f64>>(0))
-                .unwrap_or(new)
-        })
-        .fold(None, |m: Option<f64>, a| Some(m.map_or(a, |m| m.max(a))));
     let mut packages: Vec<Package> = f
         .packages
         .iter()
@@ -1333,6 +1323,13 @@ fn put_asset(t: &Connection, f: &Found, new: Option<f64>) -> Result<()> {
         })
         .collect();
     newest_first(&mut packages);
+    // it arrived when its newest version did: an older copy turning up later doesn't make it new
+    let added = packages.first().and_then(|p| {
+        t.query_row("select added from packages where path=?", [&p.path], |r| {
+            r.get::<_, Option<f64>>(0)
+        })
+        .unwrap_or(new)
+    });
     let (images, thumb) = image_urls(f);
     let thumb = match thumb {
         Some(t) => Some(t),

@@ -11,6 +11,8 @@ How Curator decides where each item belongs, moves it there, records the move, a
   where their contents suggest. Anything unclear goes to `_Needs Review/`.
 - The rest of the library only moves when an admin applies a whole-library re-sort, after previewing it.
 - Every move is written to `moves.log` and can be undone from the Move log.
+- An older version of a store product the library already has newer is deleted when it's filed. Deletions are
+  logged too, under *Deleted* in the Move log, but can't be undone.
 
 ## The inbox
 
@@ -95,10 +97,18 @@ category path. The category names come from that page.
   non-store item.
 - **Same product, another version:** an inbox item of a product the library already holds goes into the folder
   that holds it (the one with its newest package), wherever that is, even when the store has moved the product
-  to another category since. The older versions stay beside it; delete them from the detail panel when you no
-  longer need them. Otherwise, when the destination folder already exists, the new item is merged into it, so
+  to another category since. A newer version is filed beside the older ones there; delete those from the detail
+  panel, or all at once under **Older versions** in Settings, when you no longer need them. Otherwise, when the destination folder already exists, the new item is merged into it, so
   all versions of a product live in one folder. Several versions of one product in a folder count as one asset
   even without an `Info` image.
+- **Older than what's here:** an inbox item that holds only older versions of products the library already has
+  newer is **deleted** when it's filed, not filed. Older means a lower Asset Store version ID than the newest
+  package of the same product outside the inbox and Needs review; file dates and names don't count. It applies to
+  a loose `.unitypackage` and to a folder holding only such packages plus pictures or OS junk. A folder with any
+  other file, a package without a store version ID (zips, archives, anything not from the Asset Store) and the
+  same version again (filed as usual, to `_Duplicates/` when it's an exact copy) are never deleted. Before
+  deleting, Curator reads both packages' headers again, so a newer copy that has been removed since the last scan
+  doesn't count. The inbox shows these items as *Older: deleted on filing*.
 - **Different product, same name:** when the existing folder holds store packages of a different product only,
   the new folder is named `<title> - <publisher>` instead.
 
@@ -208,8 +218,9 @@ categories:
 1. An admin opens **Move log** and presses **Preview re-sort of whole library**. Curator plans every item in the
    library (this makes store lookups, so it can take a while) and saves the plan to `plan.json`. Nothing moves.
 2. The preview shows how many items will move, how many go to Needs review, totals per top-level category and the
-   first moves. Deletions are always 0.
-3. Press **Apply N moves**, or **Discard**. Items that moved or vanished since the preview are skipped. After the
+   first moves. Deletions are 0 unless the inbox holds older versions of products the library has newer, which
+   are deleted as when filing the inbox.
+3. Press **Apply N changes**, or **Discard**. Items that moved or vanished since the preview are skipped. After the
    moves, Curator rescans.
 
 What a re-sort leaves alone: `_Duplicates/`, hidden folders (names starting with `.`), items mapped to `null` in `folders.json`, and items without a store
@@ -246,6 +257,9 @@ Undo moves each file or folder back, in reverse order, and records who undid the
 item has been moved again since, or when something now occupies its old path; those are reported and left as
 they are. A run can be undone once. To redo it, organize again.
 
+Deletions are logged as `{"deleted": ...}` lines without a run. The Move log lists the last 200 under *Deleted*;
+undo passes them by.
+
 ## Covers
 
 Cover replacement is **off until an admin turns it on** under **Settings › Store covers**. While it is on, during
@@ -268,9 +282,11 @@ is replacing covers stops it before the next folder.
 
 ## What Curator changes on disk
 
-Curator never deletes a package or any file you put in the library by itself. Two things delete, and only when
-someone asks: the `Info` images replaced by store covers when you turn that on (described above), and an older
-version an Admin deletes in the detail panel. Precisely, it:
+Curator deletes a package by itself in one case only: an older version of a product the library holds newer,
+when it's filed from the inbox (see [Asset Store packages](#asset-store-packages)). Everything else that deletes needs
+someone to ask: the `Info` images replaced by store covers when you turn that on (described above), an older
+version an Admin deletes in the detail panel, and the older versions an Admin deletes from Settings. Precisely,
+it:
 
 - **moves and renames** items when filing the inbox, filing from Needs review, applying a re-sort or undoing
   (all logged and undoable, except that undo itself is not undoable);
@@ -284,6 +300,15 @@ version an Admin deletes in the detail panel. Precisely, it:
 - **deletes one package** when an Admin presses **Delete** next to an older version under *Versions on the share*
   in the detail panel and confirms. Only a package of that asset, never its last one, and not while a scan or job
   runs. It is recorded in `moves.log` as `{"deleted": "<path>", "at": ..., "by": ...}`, but it can't be undone.
+- **deletes an older version from the inbox** when filing it (by hand or automatically), as described under
+  *Older than what's here* above, with the folder it came in when that held only it and pictures;
+- **deletes older versions already in the library** when an Admin presses **Find older versions** and then
+  **Delete** in Settings and confirms: exactly the packages the preview listed, each only if its header still
+  shows a lower version ID than a newer package that is still there. An asset folder left holding only pictures
+  and OS junk is deleted with it.
+
+Every deletion is recorded in `moves.log` as `{"deleted": "<path>", "at": ..., "by": ..., "why": ...}` and listed
+under *Deleted* in the Move log. Deletions can't be undone.
 
 Plain scans and the inbox preview never move anything.
 
