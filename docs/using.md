@@ -103,10 +103,9 @@ On a screen narrower than about 1,100 pixels the panel floats over the page.
 
 ## Recently added
 
-Recently added shows the 200 newest assets, grouped as Today, Yesterday, Last 7 days, Last 30 days and Earlier; each tile says when it
-arrived. The
-number in the sidebar counts the ones added in the last 7 days. Assets still in the inbox or in Needs review are left
-out. The *Recently added* sort order uses the same times.
+Recently added shows the 200 newest assets, grouped as Today, Yesterday, Last 7 days, Last 30 days and Earlier;
+each tile says when it arrived. The number in the sidebar counts the ones added in the last 7 days. Assets still in
+the inbox or in Needs review are left out. The *Recently added* sort order uses the same times.
 
 An asset counts as added when Curator first indexed its newest package, not when the file was last changed: a
 package copied with its old date still shows as new. Moving, renaming or filing it keeps that time. On the first

@@ -949,8 +949,9 @@ pub fn open_db(data: &Path) -> Result<Connection> {
         create table if not exists renders(key text primary key, img blob, at real);",
     )?;
     let _ = db.execute("alter table store_cats add column latest text", []); // added later; fails once it exists
-                                                                             // when each package first showed up (Recently added); kept across renames and re-reads. An index from before
-                                                                             // this column starts from file times.
+
+    // when each package first showed up (Recently added); kept across renames and re-reads. An index from before
+    // this column starts from file times.
     if db.execute("alter table packages add column added real", []).is_ok() {
         db.execute("update packages set added=mtime where mtime>=0", [])?;
     }
@@ -1061,7 +1062,7 @@ pub fn scan(root: &Path, data: &Path, workers: usize, inbox: &str, by: &str) -> 
         .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
         .collect::<Result<_, _>>()?;
     // the first index has no arrival times to go by: packages count as added when their files were written
-    let first = known.is_empty();
+    let first = get_state(&db, "last_scan").is_none();
 
     let gone: Vec<String> = known.keys().filter(|k| !pkgs.contains_key(*k)).cloned().collect();
     let sig = |(s, m): (u64, f64)| (s, m.to_bits()); // moved or renamed: same size and mtime
@@ -1157,7 +1158,9 @@ fn save_indexed(t: &Connection, ix: &Indexed, added: f64) -> Result<()> {
     t.execute(
         "insert into packages(path,size,mtime,meta,error,nfiles,added) values(?,?,?,?,?,?,?)
         on conflict(path) do update set size=excluded.size, mtime=excluded.mtime, meta=excluded.meta,
-            error=excluded.error, nfiles=excluded.nfiles, added=coalesce(packages.added, excluded.added)",
+            error=excluded.error, nfiles=excluded.nfiles,
+            added=coalesce(packages.added, iif(packages.mtime<0, excluded.mtime, excluded.added))",
+        // mtime<0: an old package queued for a re-read, not a new arrival
         params![
             ix.stat.path,
             ix.stat.size,
@@ -1242,7 +1245,7 @@ pub fn rescan_asset(
     }
     t.execute("delete from assets where id=?", [&f.id])?;
     t.execute("delete from loose where asset=?", [&f.id])?;
-    put_asset(&t, &f)?;
+    put_asset(&t, &f, Some(now_secs()))?;
     t.commit()?;
     Ok(())
 }
@@ -1281,16 +1284,18 @@ pub fn image_urls(f: &Found) -> (Vec<String>, Option<String>) {
 /// Assets are cheap to rebuild from the walk + package table, so every scan rewrites them.
 fn rebuild_assets(db: &Connection, found: &[Found]) -> Result<()> {
     let t = db.unchecked_transaction()?;
+    let new = get_state(&t, "last_scan").is_some().then(now_secs);
     t.execute_batch("delete from assets; delete from loose;")?;
     for f in found {
-        put_asset(&t, f)?;
+        put_asset(&t, f, new)?;
     }
     t.commit()?;
     Ok(())
 }
 
-/// Write one asset's row (and its loose files) from the walk and the package table.
-fn put_asset(t: &Connection, f: &Found) -> Result<()> {
+/// Write one asset's row (and its loose files) from the walk and the package table. `new`: when a package the
+/// index hasn't read yet arrived (now, or None on the first index, which goes by file times).
+fn put_asset(t: &Connection, f: &Found, new: Option<f64>) -> Result<()> {
     let mut meta = t.prepare_cached("select meta,error,nfiles from packages where path=?")?;
     let mut arrived = t.prepare_cached("select added from packages where path=?")?;
     let added = f
@@ -1299,8 +1304,7 @@ fn put_asset(t: &Connection, f: &Found) -> Result<()> {
         .filter_map(|s| {
             arrived
                 .query_row([&s.path], |r| r.get::<_, Option<f64>>(0))
-                .ok()
-                .flatten()
+                .unwrap_or(new)
         })
         .fold(None, |m: Option<f64>, a| Some(m.map_or(a, |m| m.max(a))));
     let mut packages: Vec<Package> = f

@@ -28,8 +28,8 @@
   // the newest arrivals by day; the rest of the library sorts by Recently added too
   const NEWEST = 200
   const recent = $derived.by(() => {
-    const today = new Date().setHours(0, 0, 0, 0) / 1000, day = 86400
-    const when = (t) => (t >= today ? 'Today' : t >= today - day ? 'Yesterday' : t >= today - 6 * day ? 'Last 7 days' : t >= today - 29 * day ? 'Last 30 days' : 'Earlier')
+    const today = new Date().setHours(0, 0, 0, 0) / 1000, DAY = 86400
+    const when = (t) => (t >= today ? 'Today' : t >= today - DAY ? 'Yesterday' : t >= today - 6 * DAY ? 'Last 7 days' : t >= today - 29 * DAY ? 'Last 30 days' : 'Earlier')
     return [...Map.groupBy(sortAssets(library, 'new').slice(0, NEWEST), (a) => when(addedAt(a)))]
   })
   /** On a Recently added tile: "3 h ago" today, else the day it arrived ("3 Dec", with the year if not this one). */
