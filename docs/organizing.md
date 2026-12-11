@@ -207,8 +207,8 @@ Curator never overwrites a file. When a file with the same name already exists a
   from;
 - **different size:** the incoming file is renamed `name (2).ext`, `name (3).ext` and so on.
 
-Duplicates are detected by name and size only, not by content. Review `_Duplicates/` (the **Duplicates** view)
-and delete what you don't need yourself.
+Duplicates are detected by name and size only, not by content. Review `_Duplicates/` (the **Duplicates** view);
+**Delete duplicates** there removes the ones that are identical, byte for byte, to a copy in the library.
 
 ## Re-sorting the whole library
 
@@ -285,8 +285,8 @@ is replacing covers stops it before the next folder.
 Curator deletes a package by itself in one case only: an older version of a product the library holds newer,
 when it's filed from the inbox (see [Asset Store packages](#asset-store-packages)). Everything else that deletes needs
 someone to ask: the `Info` images replaced by store covers when you turn that on (described above), an older
-version an Admin deletes in the detail panel, and the older versions an Admin deletes from Settings. Precisely,
-it:
+version an Admin deletes in the detail panel, the older versions an Admin deletes from Settings, and the
+duplicates an Admin deletes from the Duplicates view. Precisely, it:
 
 - **moves and renames** items when filing the inbox, filing from Needs review, applying a re-sort or undoing
   (all logged and undoable, except that undo itself is not undoable);
@@ -305,7 +305,10 @@ it:
 - **deletes older versions already in the library** when an Admin presses **Find older versions** and then
   **Delete** in Settings and confirms: exactly the packages the preview listed, each only if its header still
   shows a lower version ID than a newer package that is still there. An asset folder left holding only pictures
-  and OS junk is deleted with it.
+  and OS junk is deleted with it;
+- **deletes duplicates** when an Admin presses **Delete duplicates** in the Duplicates view and confirms: only
+  files under `_Duplicates/` that the view listed, each only if the index knows a file with the same name and size
+  outside the inbox and `_Duplicates/` whose bytes are identical. Folders left empty in `_Duplicates/` go too.
 
 Every deletion is recorded in `moves.log` as `{"deleted": "<path>", "at": ..., "by": ..., "why": ...}` and listed
 under *Deleted* in the Move log. Deletions can't be undone.

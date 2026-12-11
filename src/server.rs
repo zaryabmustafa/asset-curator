@@ -118,6 +118,7 @@ pub fn run(cfg: Config, host: &str, port: u16) -> Result<()> {
         .route("/api/asset/{id}/delete-package", post(asset_delete_package))
         .route("/api/older", get(older_list))
         .route("/api/older/delete", post(older_delete))
+        .route("/api/duplicates/delete", post(duplicates_delete))
         .route("/api/users", get(users_list).post(users_save))
         .route("/api/users/{name}", axum::routing::delete(users_delete))
         .route_layer(middleware::from_fn_with_state(
@@ -1345,6 +1346,15 @@ async fn older_delete(State(a): S, Extension(me): Extension<User>, Json(b): Json
     start_job(&a, "Deleting older versions", &me.name.clone(), move |a| {
         let n = organize::delete_older(&a.cfg.root, &a.cfg.data, &a.cfg.inbox, &b.paths, &me.name)?;
         println!("deleted {n} older versions");
+        Ok(())
+    })
+}
+
+/// Delete the duplicates the Duplicates view listed that have an identical copy in the library, as a job.
+async fn duplicates_delete(State(a): S, Extension(me): Extension<User>, Json(b): Json<OlderB>) -> R {
+    start_job(&a, "Deleting duplicates", &me.name.clone(), move |a| {
+        let n = organize::delete_duplicates(&a.cfg.root, &a.cfg.data, &a.cfg.inbox, &b.paths, &me.name)?;
+        println!("deleted {n} duplicates");
         Ok(())
     })
 }

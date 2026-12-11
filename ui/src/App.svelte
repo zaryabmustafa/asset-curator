@@ -87,6 +87,13 @@
 
   let lastKey = ''
   let bumped = 0
+  // only the files listed, and only those with an identical copy in the library (checked on the server)
+  async function deleteDupes(list) {
+    const total = list.reduce((n, f) => n + f.size, 0)
+    if (!confirm(`Delete ${list.length.toLocaleString()} duplicates (${size(total)}) for good? Each is compared byte for byte with its copy in the library first, and kept if it differs or has none. They can't be brought back from the Move log.`)) return
+    try { await send('/api/duplicates/delete', { paths: list.map((f) => f.path) }); await refresh() } catch (e) { alert(e.message) }
+  }
+
   async function refresh(force = false) {
     if (!me) return
     try {
@@ -282,9 +289,10 @@
       {:else if view === 'users' && can.admin}
         <Users {me} />
       {:else if view === 'duplicates'}
-        <div class="intro"><div><h2>Duplicates</h2><p>Exact copies (same name and size) set aside while sorting. Nothing was deleted; remove them yourself once you're sure.</p></div></div>
         {#key version}
           {#await get('/api/duplicates') then list}
+            <div class="intro"><div><h2>Duplicates</h2><p>Copies (same name and size) set aside while sorting. Delete duplicates removes the ones identical, byte for byte, to a file in the library; the rest stay.</p></div>
+              {#if can.admin && list.length}<div class="act"><button class="btn" disabled={!!summary?.job} onclick={() => deleteDupes(list)}>Delete duplicates</button></div>{/if}</div>
             {#if list.length}
               <div class="box">{#each list as f}<div class="row1" style="padding:0 12px"><span>{f.path}</span><span class="r">{size(f.size)}</span></div>{/each}</div>
             {:else}<p class="empty">No duplicates.</p>{/if}
